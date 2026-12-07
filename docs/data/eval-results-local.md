@@ -128,3 +128,4 @@
 | lmstudio-jdc-ws/unsloth/qwen4-35b-a3b@q4_k_xl | Model quant: Q4_K_XL, KV quant: Q4_0, thinking: xhigh, runtime: ROCm | 92m 50s | 144558 | 65 | 196000 | No | 0 | 247 | 0 | 2026-12-07 18:44 |
 | lmstudio-jdc-ws/unsloth/qwen4-35b-a3b@q4_k_xl | Model quant: Q4_K_XL, KV quant: Q4_0, thinking: xhigh, runtime: ROCm, interrupted, vitest failed, thinking loop possibly related to https://github.com/ggml-org/llama.cpp/issues/33862 | 1m 15s | 28744 | 4 | 196000 | No | 1 | ? | ? | 2026-12-07 20:30 |
 | lmstudio-jdc-ws/unsloth/qwen4-35b-a3b@q4_k_xl | Model quant: Q4_K_XL, KV quant: Q4_0, thinking: xhigh | 60m 56s | 121982 | 51 | 196000 | No | 0 | 247 | 0 | 2026-12-07 20:45 |
+| lmstudio-jdc-ws/unsloth/qwen4-35b-a3b@q4_k_xl | Model quant: Q4_K_XL, KV quant: Q4_0, thinking: xhigh | 69m 0s | 134241 | 66 | 196000 | No | 0 | 247 | 0 | 2026-12-07 21:46 |
