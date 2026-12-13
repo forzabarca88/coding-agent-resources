@@ -131,3 +131,4 @@
 | lmstudio-jdc-ws/unsloth/qwen4-35b-a3b@q4_k_xl | Model quant: Q4_K_XL, KV quant: Q4_0, thinking: xhigh | 69m 0s | 134241 | 66 | 196000 | No | 0 | 247 | 0 | 2026-12-07 21:46 |
 | lmstudio-jdc-ws/unsloth/qwen4-35b-a3b@q4_k_xl | Model quant: Q4_K_XL, KV quant: Q8_0, thinking: xhigh, MTP | 58m 50s | 127236 | 28 | 196000 | No | 0 | 247 | 0 | 2026-12-13 08:25 |
 | lmstudio-jdc-ws/unsloth/qwen4-35b-a3b@q4_k_xl | Model quant: Q4_K_XL, KV quant: Q8_0, thinking: xhigh, MTP | 52m 32s | 129460 | 44 | 196000 | No | 0 | 247 | 0 | 2026-12-13 09:24 |
+| lmstudio-jdc-ws/unsloth/qwen4-35b-a3b@q4_k_xl | Model quant: Q4_K_XL, KV quant: None, thinking: xhigh, MTP | 46m 41s | 112492 | 40 | 196000 | No | 0 | 247 | 0 | 2026-12-13 10:27 |
