@@ -860,6 +860,21 @@ const AgentScopeSchema = StringEnum(["user", "project", "both"] as const, {
         default: "user",
 });
 
+/**
+ * Runtime narrowing of the `agentScope` parameter.
+ *
+ * pi's `StringEnum()` deliberately returns a `TUnsafe` schema so it stays
+ * compatible with providers that reject anyOf/const: it type-checks inside
+ * `Type.Object` but does NOT narrow the parsed arguments, so `params.agentScope`
+ * is typed `{}` rather than the literal union. Validate the value the model
+ * actually sent instead of casting — the scope decides whether project-local
+ * agent files are loaded, so an unexpected value must fall back to the safe
+ * default rather than widen discovery.
+ */
+function asAgentScope(value: unknown): AgentScope {
+        return value === "user" || value === "project" || value === "both" ? value : "user";
+}
+
 const SubagentParams = Type.Object({
         agent: Type.Optional(Type.String({ description: "Name of the agent to invoke (for single mode)" })),
         task: Type.Optional(Type.String({ description: "Task to delegate (for single mode)" })),
@@ -907,7 +922,7 @@ export default function (pi: ExtensionAPI) {
                 parameters: SubagentParams,
 
                 async execute(_toolCallId, params, signal, onUpdate, ctx) {
-                        const agentScope: AgentScope = params.agentScope ?? "user";
+                        const agentScope: AgentScope = asAgentScope(params.agentScope);
                         const discovery = discoverAgents(ctx.cwd, agentScope);
                         const agents = discovery.agents;
                         const confirmProjectAgents = params.confirmProjectAgents ?? true;
@@ -1151,7 +1166,7 @@ export default function (pi: ExtensionAPI) {
                 },
 
                 renderCall(args, theme, _context) {
-                        const scope: AgentScope = args.agentScope ?? "user";
+                        const scope: AgentScope = asAgentScope(args.agentScope);
                         if (args.chain && args.chain.length > 0) {
                                 let text =
                                         theme.fg("toolTitle", theme.bold("subagent ")) +

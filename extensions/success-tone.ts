@@ -46,7 +46,10 @@ function getPlayer(): { cmd: string; args: string[]; stdin: boolean } | null {
       const candidate = path.join(dir, player.cmd);
       try {
         fs.accessSync(candidate, fs.constants.X_OK);
-        cachedPlayer = player;
+        // Keep the path we just verified executable, not the bare name: spawn
+        // resolves a bare name through PATH again, which could reach a
+        // different file than the one probed here.
+        cachedPlayer = { ...player, cmd: candidate };
         break;
       } catch {
         // Not in this dir, try next
@@ -67,6 +70,11 @@ export default function (pi: ExtensionAPI) {
     } catch (error) {
       console.warn("Failed to play success tone:", error);
     }
+  });
+
+  // Do not leave the private temp directory behind when the session ends.
+  pi.on("session_shutdown", () => {
+    releaseTempFile();
   });
 }
 
@@ -99,9 +107,9 @@ async function playSuccessTone(ctx: ExtensionContext) {
       }
     } else {
       // Player requires a file path — write to a single reused temp file
-      // (overwrites in place, no allocation churn, no cleanup)
+      // (overwrites in place, no allocation churn)
       const tempFile = getTempFile();
-      await fs.promises.writeFile(tempFile, WAV_BUFFER);
+      await fs.promises.writeFile(tempFile, WAV_BUFFER, { mode: 0o600 });
       const proc = spawn(player.cmd, [...player.args, tempFile], {
         stdio: "ignore",
         detached: true,
@@ -118,13 +126,36 @@ async function playSuccessTone(ctx: ExtensionContext) {
   }
 }
 
-// Single temp file reused across all plays (avoids alloc churn + cleanup)
+/**
+ * Private directory holding the reused WAV file, created lazily.
+ *
+ * mkdtemp gives an unpredictable name and mode 0700. A fixed name under
+ * os.tmpdir() is unsafe: /tmp is world-writable, so anyone with a local
+ * account can pre-create the path as a symlink to any file this user can
+ * write (e.g. ~/.bashrc) and the write would follow it and clobber that
+ * file. Keeping the file in our own 0700 directory makes that impossible.
+ */
+let tempDir: string | undefined;
 let cachedTempFile: string | undefined;
+
 function getTempFile(): string {
   if (!cachedTempFile) {
-    cachedTempFile = path.join(os.tmpdir(), "pi-success-tone.wav");
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-success-tone-"));
+    cachedTempFile = path.join(tempDir, "tone.wav");
   }
   return cachedTempFile;
+}
+
+/** Drop the private temp directory; the next play recreates it lazily. */
+function releaseTempFile(): void {
+  if (!tempDir) return;
+  try {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  } catch {
+    // Best effort — nothing useful to do if it is already gone.
+  }
+  tempDir = undefined;
+  cachedTempFile = undefined;
 }
 
 /**

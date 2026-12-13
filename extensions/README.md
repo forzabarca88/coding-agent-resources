@@ -73,11 +73,12 @@ Extensions are TypeScript modules that hook into pi's event system to provide ad
 - **Test**: `node --test extensions/tests/ralph-loop-prompt.test.mjs`
 
 ### [success-tone.ts](./success-tone.ts)
-- **Purpose**: Adjusts model tone for successful task completions
-- **Features**:
-  - Detects successful task completion patterns
-  - Modifies prompt context to encourage positive reinforcement
-  - Provides completion summaries
+- **Purpose**: Plays a short success tone when the agent finishes a run and is ready for the next input
+- **Behavior**:
+  - At `agent_end`, plays a precomputed ~0.8s WAV arpeggio and shows a `Ready!` notification; with no UI or no player available it falls back to a terminal bell
+  - Picks the first available player from `PATH` (`pw-play`, `paplay`, `aplay`, `play`, `mpv`, `ffplay`, or macOS `afplay`), cached for the process; players that read stdin get the WAV piped in with no disk I/O
+- **Security**: players that need a file path get the WAV in a private `mkdtemp` directory (unpredictable name, mode `0700`, file `0600`) rather than a fixed path under `os.tmpdir()`. A fixed name in world-writable `/tmp` can be pre-created as a symlink to any file the user can write, and the write would follow it and clobber that file. The directory is removed at `session_shutdown`, and the player that is spawned is the exact path that was probed executable, not a bare name `PATH` could resolve elsewhere
+- **Test**: `node --test extensions/tests/success-tone.test.mjs` (plants the symlink and asserts the target survives)
 
 ### [subagent/](./subagent/)
 - **Purpose**: Subagent management and coordination

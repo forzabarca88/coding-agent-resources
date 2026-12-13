@@ -76,7 +76,9 @@
  * instead of surfacing a scary error at exit.
  *
  * The queueing/continue ordering above is verified against the installed
- * pi bundle (v0.84.3); treat those internals as version-specific.
+ * pi bundle (v1.10.0: `_handlePostAgentRun` still ends in
+ * `hasQueuedMessages()`, so a follow-up queued from `agent_end` keeps the
+ * loop alive); treat those internals as version-specific.
  *
  * Place in ~/.pi/agent/extensions/ for global use, or .pi/extensions/ for
  * project-local.
