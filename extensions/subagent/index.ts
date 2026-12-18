@@ -18,9 +18,16 @@
  * tunable via PI_SUBAGENT_RETRY_MAX_RESUMES), so an invocation rides out
  * network outages without losing progress. See the "Network resilience" blocks
  * in this file.
+ *
+ * Session logging: each invocation's pi session file is appended live by the
+ * child and archived under the agent dir when the run ends (success, error, or
+ * abort); the path is reported to the calling agent so it can inspect the full
+ * session of a failed or aborted subagent. See the "Session logging helpers"
+ * block in this file.
  */
 
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -46,6 +53,17 @@ const ARGS_PREVIEW_CHARS = 50;
 const PER_TASK_OUTPUT_CAP = 50 * 1024;
 const LIVE_TAIL_LINES = 15;
 const LIVE_THROTTLE_MS = 80;
+
+// Session logging: each invocation's pi session file is written live by the
+// child (pi appends entry-by-entry) and archived under the agent dir when the
+// run ends, so the calling agent can inspect the full session of a failed or
+// aborted subagent. The archive deliberately lives OUTSIDE pi's `sessions/`
+// store: that tree is discovered by --resume and the session picker, and
+// subagent runs must not clutter it (or let --continue pick up a subagent
+// session). Filenames follow pi's session-file convention:
+// <ISO timestamp with :/. replaced by ->_<sessionId>.jsonl.
+const SESSION_LOG_SUBDIR = "subagent-sessions";
+const MAX_SESSION_LOGS = 50;
 
 // Network-resilience defaults (overridable per invocation via the
 // PI_SUBAGENT_RETRY_* env vars; see the "Network resilience" block below).
@@ -266,6 +284,8 @@ interface SingleResult {
         durationMs?: number;
         compactions: number;
         networkResumes: number;
+        /** Path to the archived session log (pi JSONL session format); set when the session was persisted. */
+        logPath?: string;
         liveThinking?: string;
         liveText?: string;
 }
@@ -502,6 +522,58 @@ function abortableSleep(ms: number, signal: AbortSignal | undefined): Promise<"o
         });
 }
 
+/**
+ * --- Session logging helpers ------------------------------------------------
+ *
+ * Every invocation runs against a private pi session file that pi appends to
+ * live (entry-by-entry), so the file always holds the session as it develops —
+ * including when the child is killed mid-task. When the invocation ends (see
+ * the finally block in runSingleAgent), that file is archived as the
+ * invocation's persistent debug log and its path is exposed to the calling
+ * agent via SingleResult.logPath and a "Session log:" line in the tool result
+ * text.
+ */
+
+function getSessionLogDir(): string {
+        return path.join(getAgentDir(), SESSION_LOG_SUBDIR);
+}
+
+/** Best-effort prune: keep the newest MAX_SESSION_LOGS logs (timestamped names sort chronologically). */
+function pruneSessionLogs(logDir: string): void {
+        try {
+                const logs = fs.readdirSync(logDir).filter((f) => f.endsWith(".jsonl")).sort();
+                const excess = logs.length - MAX_SESSION_LOGS;
+                for (const stale of logs.slice(0, Math.max(0, excess))) {
+                        fs.rmSync(path.join(logDir, stale), { force: true });
+                }
+        } catch {
+                /* best effort */
+        }
+}
+
+/**
+ * Archive the session file as the persistent log, named per pi's session-file
+ * convention (<ISO timestamp with :/. replaced by ->_<sessionId>.jsonl), and
+ * return its path. Returns undefined when there is nothing to archive or
+ * archiving fails — logging is a debugging aid and must never break the
+ * invocation.
+ */
+async function archiveSessionLog(sessionPath: string, sessionId: string | undefined, startTime: Date): Promise<string | undefined> {
+        if (!sessionHasContent(sessionPath)) return undefined;
+        try {
+                const logDir = getSessionLogDir();
+                // Private dir: session logs contain prompts, tool output, and file contents.
+                await fs.promises.mkdir(logDir, { recursive: true, mode: 0o700 });
+                const fileTimestamp = startTime.toISOString().replace(/[:.]/g, "-");
+                const logPath = path.join(logDir, `${fileTimestamp}_${sessionId ?? randomUUID()}.jsonl`);
+                await fs.promises.copyFile(sessionPath, logPath);
+                pruneSessionLogs(logDir);
+                return logPath;
+        } catch {
+                return undefined;
+        }
+}
+
 type OnUpdateCallback = (partial: AgentToolResult<SubagentDetails>) => void;
 
 async function runSingleAgent(
@@ -547,9 +619,10 @@ async function runSingleAgent(
         // child dies mid-task — e.g. a network outage outlasts pi's own
         // in-process retry budget — the full conversation is on disk and the
         // run can be resumed without losing progress (see the resume loop
-        // below). The dir (session file included) is removed when the
-        // invocation finishes, so subagent sessions never leak into the
-        // user's session store.
+        // below). When the invocation finishes, the session file is archived
+        // as the persistent debug log (see archiveSessionLog) and the temp
+        // dir (prompt file included) is removed, so subagent sessions never
+        // leak into pi's session store.
         const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "pi-subagent-"));
         const sessionPath = path.join(tmpDir, "session.jsonl");
 
@@ -588,6 +661,10 @@ async function runSingleAgent(
 
         const startTime = Date.now();
         let lastLiveEmit = 0;
+        // Captured from the child's `session` event; used by the finally block
+        // to name the archived log per pi's <timestamp>_<sessionId>.jsonl
+        // convention, so it must be declared before the try.
+        let childSessionId: string | undefined;
 
         try {
                 const baseArgs: string[] = ["--mode", "json", "-p", "--session", sessionPath];
@@ -647,6 +724,13 @@ async function runSingleAgent(
                                                 event = JSON.parse(line);
                                         } catch {
                                                 return;
+                                        }
+
+                                        // JSON mode opens with a `session` record; keep the
+                                        // child's session id so the archived log follows pi's
+                                        // <timestamp>_<sessionId>.jsonl naming convention.
+                                        if (event.type === "session" && typeof event.id === "string" && !childSessionId) {
+                                                childSessionId = event.id;
                                         }
 
                                         if (event.type === "message_update" && event.assistantMessageEvent) {
@@ -823,6 +907,16 @@ async function runSingleAgent(
                 currentResult.durationMs = Date.now() - startTime;
                 return currentResult;
         } finally {
+                // Archive the live session file as the persistent debug log
+                // before the temp dir (working copy) is removed. This runs on
+                // every exit path — success, provider error, and abort — so an
+                // interrupted subagent's full session (pi appends live) always
+                // survives for the calling agent to inspect via result.logPath.
+                try {
+                        currentResult.logPath = await archiveSessionLog(sessionPath, childSessionId, new Date(startTime));
+                } catch {
+                        /* logging must never break the invocation */
+                }
                 try {
                         await fs.promises.rm(tmpDir, { recursive: true, force: true });
                 } catch {
@@ -918,6 +1012,7 @@ export default function (pi: ExtensionAPI) {
                         `Default agent scope is "user" (from ${path.join(getAgentDir(), "agents")}).`,
                         `To enable project-local agents in ${CONFIG_DIR_NAME}/agents, set agentScope: "both" (or "project").`,
                         "Per-agent models: pass `models` ({agentName: \"provider/id\"}) to assign different models per agent without editing agent markdown, or `model` (single mode) / per-item `model` for a single invocation. Overrides take precedence over the agent's frontmatter `model` and the parent's current model.",
+                        `Session logs: every invocation's full session is written live (pi JSONL session format) and archived under ${path.join(getAgentDir(), SESSION_LOG_SUBDIR)}; each result reports its log as a "Session log: <path>" line — read it to debug failed, crashed, or aborted subagent runs.`,
                 ].join(" "),
                 parameters: SubagentParams,
 
@@ -1028,16 +1123,26 @@ export default function (pi: ExtensionAPI) {
                                         const isError = isFailedResult(result);
                                         if (isError) {
                                                 const errorMsg = getResultOutput(result);
+                                                const logNote = result.logPath ? `\n\nSession log: ${result.logPath}` : "";
                                                 return {
-                                                        content: [{ type: "text", text: `Chain stopped at step ${i + 1} (${step.agent}): ${errorMsg}` }],
+                                                        content: [{ type: "text", text: `Chain stopped at step ${i + 1} (${step.agent}): ${errorMsg}${logNote}` }],
                                                         details: makeDetails("chain")(results),
                                                         isError: true,
                                                 };
                                         }
                                         previousOutput = getFinalOutput(result.messages);
                                 }
+                                const logLines = results
+                                        .filter((r) => r.logPath)
+                                        .map((r) => `  step ${r.step} (${r.agent}): ${r.logPath}`)
+                                        .join("\n");
                                 return {
-                                        content: [{ type: "text", text: getFinalOutput(results[results.length - 1].messages) || "(no output)" }],
+                                        content: [
+                                                {
+                                                        type: "text",
+                                                        text: `${getFinalOutput(results[results.length - 1].messages) || "(no output)"}${logLines ? `\n\nSession logs:\n${logLines}` : ""}`,
+                                                },
+                                        ],
                                         details: makeDetails("chain")(results),
                                 };
                         }
@@ -1116,7 +1221,8 @@ export default function (pi: ExtensionAPI) {
                                         const status = isFailedResult(r)
                                                 ? `failed${r.stopReason && r.stopReason !== "end" ? ` (${r.stopReason})` : ""}`
                                                 : "completed";
-                                        return `### [${r.agent}] ${status}\n\n${output}`;
+                                        const logNote = r.logPath ? `\n\nSession log: ${r.logPath}` : "";
+                                        return `### [${r.agent}] ${status}\n\n${output}${logNote}`;
                                 });
                                 return {
                                         content: [
@@ -1144,16 +1250,17 @@ export default function (pi: ExtensionAPI) {
                                         params.model ?? params.models?.[params.agent],
                                 );
                                 const isError = isFailedResult(result);
+                                const logNote = result.logPath ? `\n\nSession log: ${result.logPath}` : "";
                                 if (isError) {
                                         const errorMsg = getResultOutput(result);
                                         return {
-                                                content: [{ type: "text", text: `Agent ${result.stopReason || "failed"}: ${errorMsg}` }],
+                                                content: [{ type: "text", text: `Agent ${result.stopReason || "failed"}: ${errorMsg}${logNote}` }],
                                                 details: makeDetails("single")([result]),
                                                 isError: true,
                                         };
                                 }
                                 return {
-                                        content: [{ type: "text", text: getFinalOutput(result.messages) || "(no output)" }],
+                                        content: [{ type: "text", text: `${getFinalOutput(result.messages) || "(no output)"}${logNote}` }],
                                         details: makeDetails("single")([result]),
                                 };
                         }

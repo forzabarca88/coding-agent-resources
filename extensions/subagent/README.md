@@ -30,6 +30,7 @@ This extension provides enhanced subagent capabilities, allowing for more sophis
   - Result view rendering: the expanded panel (Ctrl+O) shows every step in full — complete commands and tool arguments, never truncated — while the collapsed view keeps compact one-line previews (commands capped at 60 chars, generic arguments at 50)
   - Compaction count in the result panel: the number of times the subagent session was compacted (successful `compaction_end` events) is shown next to the session duration in the completed result summary line
   - Network resilience: survives transient provider/network failures (timeouts, connection drops, 5xx/429 responses, DNS errors) by resuming the invocation's private session after exponential backoff — see [Network Resilience](#network-resilience); the number of resumptions is reported in the completed result summary line (e.g. `2 network resumes`)
+  - Session logging: each invocation's session is written live (pi's native JSONL session format) and archived under the agent dir when the run ends — success, error, or abort — so the calling agent can inspect the full session of a failed or interrupted subagent; every result reports its log path — see [Session Logging](#session-logging)
 
 ## Recursion Guard
 
@@ -99,6 +100,7 @@ session) or constants in `index.ts`:
 | `PI_SUBAGENT_DEPTH` | `0` | Set automatically by the extension; do not set manually |
 | `MAX_PARALLEL_TASKS` (code constant) | `8` | Hard cap on `tasks` array length |
 | `MAX_CONCURRENCY` (code constant) | `4` | Max simultaneous subagent processes |
+| `MAX_SESSION_LOGS` (code constant) | `50` | Session logs kept under `<agent dir>/subagent-sessions/` before older ones are pruned |
 
 ## API
 
@@ -156,6 +158,36 @@ next to the session duration and compaction count.
 If the network stays down past the resume budget the invocation fails with
 the provider error; nothing hangs, and aborting the parent session at any
 point (including mid-backoff) still terminates the invocation promptly.
+
+## Session Logging
+
+Every invocation runs against a private pi session file that pi appends to
+**live** (entry-by-entry), so the file always holds the session as it
+develops — including when the child is killed mid-task. When the invocation
+ends (completed, failed, or aborted), the extension archives that file as a
+persistent debug log:
+
+- **Location**: `<agent dir>/subagent-sessions/` (default
+  `~/.pi/agent/subagent-sessions/`, created private with mode 0700 since
+  session logs contain prompts and tool output). Deliberately *outside* pi's
+  `sessions/` store: that tree is discovered by `--resume` and the session
+  picker, and subagent runs must not clutter it (or let `--continue` pick up
+  a subagent session).
+- **Format / naming**: pi's native session JSONL, named per pi's session-file
+  convention `<ISO timestamp with :/. replaced by ->_<sessionId>.jsonl` (the
+  session id is taken from the child's `session` event).
+- **Access for the calling agent**: every tool result reports its log as a
+  `Session log: <path>` line (one per task/step in parallel/chain mode), and
+  the path is also carried in the result details as `logPath`. Read the file
+  to debug a subagent that failed, crashed, or was aborted mid-task — the
+  archived log contains everything the session recorded up to that point. The
+  log directory is also stated in the tool description, so logs remain
+  discoverable even when a result is lost (e.g. the parent was aborted).
+- **Retention**: the newest `MAX_SESSION_LOGS` (50) logs are kept; older ones
+  are pruned as new logs are archived.
+
+Archiving is best-effort: if it fails (e.g. the agent dir is not writable),
+the invocation is unaffected and simply reports no log path.
 
 ## Per-Agent Models
 
@@ -220,7 +252,7 @@ above always win, so the frontmatter value acts as a fallback.
 
 `node --test extensions/subagent/tests/*.test.mjs`
 
-- `resilience.test.mjs` — end-to-end resilience tests: the test file doubles as a fake `pi` executable
+- `resilience.test.mjs` — end-to-end resilience and session-log tests: the test file doubles as a fake `pi` executable
 (the extension spawns child pi processes by re-running `process.argv[1]`, so
 when launched with `--mode` the file emulates pi's JSON-mode behaviour,
 including session persistence). Covers: normal completion; recovery from
@@ -229,7 +261,10 @@ the original task plus continuation prompts); no-resume on permanent errors;
 no re-resume when a resumed run crashes without frames (stale cross-run error
 frames must not trigger further resumes, and the surfaced error must be the
 crash, not the stale frame); rerun of the original task when the session file
-was never persisted; and abort during a backoff wait.
+was never persisted; abort during a backoff wait; session-log archiving (the
+log is written live, archived after the run under pi's naming convention, its
+path surfaced to the caller, and even an aborted invocation leaves its
+partial log on disk).
 - `render.test.mjs` — result-view rendering: the expanded view shows each step
   without truncation (full commands and tool arguments) and the collapsed view
   keeps one-line previews.

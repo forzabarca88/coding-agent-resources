@@ -85,7 +85,7 @@ Extensions are TypeScript modules that hook into pi's event system to provide ad
 - **Components**:
   - [agents.ts](./subagent/agents.ts) - Subagent definitions
   - [index.ts](./subagent/index.ts) - Main subagent extension
-  - [tests/resilience.test.mjs](./subagent/tests/resilience.test.mjs) - End-to-end network-resilience tests (doubles as a fake `pi` executable)
+  - [tests/resilience.test.mjs](./subagent/tests/resilience.test.mjs) - End-to-end network-resilience and session-log tests (doubles as a fake `pi` executable)
   - [tests/render.test.mjs](./subagent/tests/render.test.mjs) - Result-view rendering tests (expanded shows full steps, collapsed keeps previews)
 - **Features**:
   - Manages subagent lifecycle
@@ -94,6 +94,7 @@ Extensions are TypeScript modules that hook into pi's event system to provide ad
   - Shows the compaction count of each completed subagent session next to its duration in the result panel
   - Expanded result view (Ctrl+O) shows every step in full — complete commands and tool arguments, never truncated — while the collapsed view keeps one-line previews
   - Network resilience: transient provider/network failures are survived by resuming the invocation's private session after exponential backoff (default up to 5 resumptions, raise `PI_SUBAGENT_RETRY_MAX_RESUMES` for longer outages); permanent errors fail immediately
+  - Session logging: each invocation's session is written live (pi JSONL session format) and archived under the agent dir's `subagent-sessions/`; every result reports its log path so the calling agent can read the full session of a failed, crashed, or aborted subagent
 
 ## Installation
 

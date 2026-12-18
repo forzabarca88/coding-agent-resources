@@ -77,7 +77,7 @@ coding-agent-resources/
 │   │   ├── agents.ts         # Subagent management utilities
 │   │   └── tests/
 │   │       ├── render.test.mjs # Result-view rendering tests (node --test extensions/subagent/tests/render.test.mjs)
-│   │       └── resilience.test.mjs # End-to-end resilience tests; file doubles as a fake `pi` executable (needs node_modules linked to the global pi install)
+│   │       └── resilience.test.mjs # End-to-end resilience + session-log tests; file doubles as a fake `pi` executable (needs node_modules linked to the global pi install)
 │   └── tests/
 │       ├── auto-recover.test.mjs # Auto-recover contract tests: ignore explicit aborts, recover real blank completions (node --test extensions/tests/*.test.mjs)
 │       ├── hold.test.mjs     # Hold contract tests: abort at turn end, reject continuation runs, gate across settlement, toggle disarm (node --test extensions/tests/*.test.mjs)

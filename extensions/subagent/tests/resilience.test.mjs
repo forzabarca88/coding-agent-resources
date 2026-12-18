@@ -107,6 +107,9 @@ async function runFakePi(args) {
 
         const runDelayMs = Number.parseInt(process.env.FAKE_PI_RUN_DELAY_MS ?? "20", 10);
         await new Promise((resolve) => setTimeout(resolve, runDelayMs));
+        // Real pi persists the assistant message to the session file as it is
+        // finalised; mirror that so the archived session log holds the full session.
+        fs.appendFileSync(sessionPath, `${JSON.stringify({ type: "message", message: assistantMessage })}\n`);
         out({ type: "agent_start" });
         out({ type: "turn_start" });
         out({ type: "message_start", message: userMessage });
@@ -172,6 +175,32 @@ before(() => {
 
 after(() => {
         fs.rmSync(tmpRoot, { recursive: true, force: true });
+});
+
+test("archives the session as a debug log and exposes its path to the caller", async () => {
+        counterFile = path.join(tmpRoot, "counter-log");
+        setEnv("PI_CODING_AGENT_DIR", agentDir);
+        setEnv("FAKE_PI_RUN_COUNTER", counterFile);
+        try {
+                const result = await invokeTool();
+                const r = result.details.results[0];
+                // The calling agent is told where the log lives, in the result text...
+                assert.ok(r.logPath, "expected a session log path on the result");
+                assert.ok(result.content[0].text.includes(`Session log: ${r.logPath}`));
+                // ...and the log follows pi's session-file naming convention
+                // (<timestamp>_<sessionId>.jsonl) under the agent dir, outside
+                // pi's sessions/ store.
+                const logDir = path.join(agentDir, "subagent-sessions");
+                assert.equal(path.dirname(r.logPath), logDir);
+                assert.match(path.basename(r.logPath), /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z_00000000-0000-0000-0000-fakesession001\.jsonl$/);
+                // The log is pi's session JSONL, written live by the child: after
+                // the run it holds the full session (task prompt + final answer).
+                const logContent = fs.readFileSync(r.logPath, "utf8");
+                assert.match(logContent, /"text":"Task: Do the fake task"/);
+                assert.match(logContent, /done: saw 1 user message\(s\) in the session/);
+        } finally {
+                restoreEnv();
+        }
 });
 
 test("completes a normal run through the persistent-session path", async () => {
@@ -288,10 +317,17 @@ test("aborts while waiting out a transient failure", async () => {
         setEnv("FAKE_PI_RUN_DELAY_MS", "50");
         const ac = new AbortController();
         const timer = setTimeout(() => ac.abort(), 300);
+        const logDir = path.join(agentDir, "subagent-sessions");
+        const logsBefore = new Set(fs.existsSync(logDir) ? fs.readdirSync(logDir) : []);
         try {
                 await assert.rejects(invokeTool({ signal: ac.signal }), /Subagent was aborted/);
                 // No second run was started after the abort.
                 assert.equal(countRuns(), 1);
+                // Even though the invocation was aborted (and its result lost),
+                // the partial session was archived live as a debug log.
+                const newLogs = fs.readdirSync(logDir).filter((f) => !logsBefore.has(f));
+                assert.equal(newLogs.length, 1);
+                assert.match(fs.readFileSync(path.join(logDir, newLogs[0]), "utf8"), /"text":"Task: Do the fake task"/);
         } finally {
                 clearTimeout(timer);
                 restoreEnv();
