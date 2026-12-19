@@ -437,7 +437,9 @@ test("stops at the turn limit, injects a summary user prompt, and returns the su
                 assert.match(JSON.stringify(user[1]), /\[TURN LIMIT REACHED\]/);
                 assert.match(JSON.stringify(user[1]), /work completed/);
                 assert.match(JSON.stringify(user[1]), /work outstanding/);
-                assert.match(JSON.stringify(user[1]), /challenges/);
+                assert.match(JSON.stringify(user[1]), /limited or blocked progress/);
+                assert.match(JSON.stringify(user[1]), /requires more turns than the limit allows/);
+                assert.match(JSON.stringify(user[1]), /Reaching the limit is not a failure/);
 
                 const runs = fs
                         .readFileSync(captureFile, "utf8")
@@ -445,7 +447,9 @@ test("stops at the turn limit, injects a summary user prompt, and returns the su
                         .split("\n")
                         .map((line) => JSON.parse(line));
                 assert.equal(runs.length, 2);
-                assert.match(runs[0].systemPrompt, /hard limit of 3 turns/);
+                assert.match(runs[0].systemPrompt, /turn limit of 3 turns/);
+                assert.match(runs[0].systemPrompt, /operational cutoff, not a target/);
+                assert.match(runs[0].systemPrompt, /cut corners, or skip verification/);
                 assert.equal(runs[0].noTools, false);
                 assert.equal(runs[0].args.includes("--extension"), true, "work run enforces the limit in the child");
                 assert.equal(runs[1].noTools, true, "summary turn must run without tools");
@@ -525,7 +529,7 @@ test("makes the subagent aware of its default 150-turn limit and honours a maxTu
                 const defaultResult = await invokeTool();
                 assert.equal(defaultResult.isError, undefined);
                 const defaultRun = JSON.parse(fs.readFileSync(defaultCapture, "utf8").trim().split("\n")[0]);
-                assert.match(defaultRun.systemPrompt, /hard limit of 150 turns/);
+                assert.match(defaultRun.systemPrompt, /turn limit of 150 turns/);
 
                 const overrideCounter = path.join(tmpRoot, "counter-override-limit");
                 const overrideCapture = path.join(tmpRoot, "capture-override-limit");
@@ -535,7 +539,7 @@ test("makes the subagent aware of its default 150-turn limit and honours a maxTu
                 const overrideResult = await invokeTool({ params: { maxTurns: 7 } });
                 assert.equal(overrideResult.isError, undefined);
                 const overrideRun = JSON.parse(fs.readFileSync(overrideCapture, "utf8").trim().split("\n")[0]);
-                assert.match(overrideRun.systemPrompt, /hard limit of 7 turns/);
+                assert.match(overrideRun.systemPrompt, /turn limit of 7 turns/);
                 assert.doesNotMatch(overrideRun.systemPrompt, /150 turns/);
                 assert.equal(overrideResult.details.results[0].maxTurns, 7);
         } finally {

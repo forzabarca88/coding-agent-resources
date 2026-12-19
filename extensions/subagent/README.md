@@ -28,7 +28,7 @@ This extension provides enhanced subagent capabilities, allowing for more sophis
   - Live thinking tail in the expanded panel: streams the last 15 lines of a reasoning model's thinking in realtime (throttled), cleared at each turn end so finalized reasoning is never retained or surfaced to the parent context
   - Live response tail in the expanded panel: streams the last 15 lines of the assistant's response text in realtime (throttled, same mechanism as the thinking tail); cleared at each turn end, after which the finalized text renders as Markdown in the Output section
   - Result view rendering: the expanded panel (Ctrl+O) shows every step in full — complete commands and tool arguments, never truncated — while the collapsed view keeps compact one-line previews (commands capped at 60 chars, generic arguments at 50)
-  - Turn limits: subagents default to a 150-turn limit, visible in the UI as e.g. `4 turns (limit 150)` while running and overridable per invocation or per task/chain step via `maxTurns`. The subagent is told its limit before work starts; when the limit expires the run is stopped, a summary user prompt is injected, and the final text-only summary reports completed work, outstanding work, and blockers so the calling agent can redistribute the remaining work — see [Turn Limits](#turn-limits)
+  - Turn limits: subagents default to a 150-turn limit, visible in the UI as e.g. `4 turns (limit 150)` while running and overridable per invocation or per task/chain step via `maxTurns`. The subagent is told its limit before work starts and that it is an operational cutoff, not a target, so it is not pressured to cut corners; when the limit expires the run is stopped, a summary user prompt is injected, and the final text-only summary reports completed work, outstanding work, and any limiting factors or blockers so the calling agent can continue or redistribute the remaining work — see [Turn Limits](#turn-limits)
   - Compaction count in the result panel: the number of times the subagent session was compacted (successful `compaction_end` events) is shown next to the session duration in the completed result summary line
   - Network resilience: survives transient provider/network failures (timeouts, connection drops, 5xx/429 responses, DNS errors) by resuming the invocation's private session after exponential backoff — see [Network Resilience](#network-resilience); the number of resumptions is reported in the completed result summary line (e.g. `2 network resumes`)
   - Session logging: each invocation's session is written live (pi's native JSONL session format) and archived under the agent dir when the run ends — success, error, or abort — so the calling agent can inspect the full session of a failed or interrupted subagent; every result reports its log path — see [Session Logging](#session-logging)
@@ -136,8 +136,13 @@ The calling agent can override the limit with `maxTurns` (top-level for all
 tasks, or per `tasks`/`chain` item; `0` disables the limit).
 
 Before the subagent starts work, its system prompt states the exact turn limit
-and explains what happens when it is reached. While the subagent is running its
-turn count and limit are shown in the UI result meta, e.g. `4 turns (limit 150)`.
+and frames it as an operational cutoff, not a target: the subagent is told to
+continue working normally and thoroughly until the task is complete or the
+limit is reached, not to rush, cut corners, or skip verification to finish
+within the limit, and that reaching the limit is acceptable because the task
+may simply require more turns than the limit allows. While the subagent is
+running its turn count and limit are shown in the UI result meta, e.g.
+`4 turns (limit 150)`.
 
 When the limit expires at the end of a turn:
 
@@ -147,14 +152,16 @@ When the limit expires at the end of a turn:
    terminates the work process.
 2. The same session is resumed with a text-only child process (all tools
    disabled) and a user prompt is injected telling the subagent it has reached
-   its turn limit and must stop immediately. The prompt requires a summary of:
+   its turn limit, must stop working, and that reaching the limit is not a
+   failure. The prompt requires a summary of:
    - the work completed,
    - the work outstanding, and
-   - the challenges/blockers that caused the limit to be reached.
+   - anything that limited or blocked progress, including if the task
+     requires more turns than the limit allows.
 3. That summary becomes the subagent result returned to the calling agent (with
    a `[Turn limit reached ...]` note and `turnLimitReached: true` in result
-   details), so the calling agent can split the remaining work across
-   subsequent subagent calls. The summary turn still counts in usage totals.
+   details), so the calling agent can continue or redistribute the remaining
+   work across subsequent subagent calls. The summary turn still counts in usage totals.
    In chain mode a limited step's summary is annotated as partial before being
    passed as `{previous}`, and every limited step is flagged in the final chain
    result.

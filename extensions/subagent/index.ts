@@ -170,26 +170,26 @@ function buildTurnLimitSystemPrompt(maxTurns: number): string {
                 "",
                 "",
                 "## Turn limit",
-                `You have a hard limit of ${maxTurns} turns for this task (a turn is one assistant response together with any tool calls it makes).`,
-                `If you reach ${maxTurns} turns, you will receive a user message instructing you to stop immediately and return a summary of the work completed, the work outstanding, and the challenges that caused you to reach the limit.`,
-                "Work efficiently. Once you receive that turn-limit message, your only remaining action is to return the requested summary text.",
+                `This task has a turn limit of ${maxTurns} turns (a turn is one assistant response together with any tool calls it makes).`,
+                "The limit is an operational cutoff, not a target: continue working normally and thoroughly until the task is complete or the limit is reached, and do not rush, cut corners, or skip verification to finish within it.",
+                `If the limit is reached, the run will stop and you will receive a user message instructing you to stop and return a summary of the work completed, the work outstanding, and any limiting factors or blockers (including if the task requires more turns than the limit allows). Reaching the limit is acceptable and is not a failure — the calling agent will use your summary to continue or redistribute the remaining work.`,
         ].join("\n");
 }
 
 /** User prompt injected into the (resumed) subagent session when the turn limit expires. */
 function buildTurnLimitPrompt(maxTurns: number): string {
         return [
-                `[TURN LIMIT REACHED] You have reached your turn limit of ${maxTurns} turns.`,
-                "Stop work immediately: do not call any tools and do not make any further changes.",
-                "Return a summary covering: (1) the work completed so far, (2) the work outstanding, and (3) the challenges or blockers that caused you to reach the turn limit.",
-                "This summary will be used by the calling agent to redistribute the remaining work across subsequent subagent calls.",
+                `[TURN LIMIT REACHED] You have reached the turn limit of ${maxTurns} turns for this run.`,
+                "Stop work now: do not call any tools and do not make any further changes.",
+                "Return a summary covering: (1) the work completed so far, (2) the work outstanding, and (3) anything that limited or blocked progress, including if the task requires more turns than the limit allows.",
+                "Reaching the limit is not a failure; this summary is expected and will be used by the calling agent to continue or redistribute the remaining work.",
         ].join(" ");
 }
 
 function turnLimitResultNote(result: SingleResult): string {
         if (!result.turnLimitReached) return "";
         const limit = result.maxTurns > 0 ? ` (${result.maxTurns} turns)` : "";
-        return `\n\n[Turn limit reached${limit}. The subagent was stopped and asked to summarize completed work, outstanding work, and blockers so the work can be redistributed.]`;
+        return `\n\n[Turn limit reached${limit}. The subagent was stopped and asked to summarize completed work, outstanding work, and any limiting factors or blockers so the work can be continued or redistributed.]`;
 }
 
 function chainTurnLimitNote(results: SingleResult[]): string {
@@ -197,7 +197,7 @@ function chainTurnLimitNote(results: SingleResult[]): string {
                 .filter((r) => r.turnLimitReached)
                 .map(
                         (r) =>
-                                `[Turn limit reached at step ${r.step} (${r.agent})${r.maxTurns > 0 ? ` (${r.maxTurns} turns)` : ""}. The subagent was stopped and asked to summarize completed work, outstanding work, and blockers.]`,
+                                `[Turn limit reached at step ${r.step} (${r.agent})${r.maxTurns > 0 ? ` (${r.maxTurns} turns)` : ""}. The subagent was stopped and asked to summarize completed work, outstanding work, and any limiting factors or blockers.]`,
                 )
                 .join("\n");
 }
@@ -1194,7 +1194,7 @@ export default function (pi: ExtensionAPI) {
                         `Default agent scope is "user" (from ${path.join(getAgentDir(), "agents")}).`,
                         `To enable project-local agents in ${CONFIG_DIR_NAME}/agents, set agentScope: "both" (or "project").`,
                         "Per-agent models: pass `models` ({agentName: \"provider/id\"}) to assign different models per agent without editing agent markdown, or `model` (single mode) / per-item `model` for a single invocation. Overrides take precedence over the agent's frontmatter `model` and the parent's current model.",
-                        `Turn limits: subagents default to a ${DEFAULT_MAX_TURNS}-turn limit (the subagent is told its limit before starting). When the limit expires, the subagent is stopped and a user prompt is injected asking it to return a summary of completed work, outstanding work, and blockers so the calling agent can redistribute the work. Override the limit with maxTurns (top-level or per task/chain item; 0 disables the limit).`,
+                        `Turn limits: subagents default to a ${DEFAULT_MAX_TURNS}-turn limit. The subagent is told its limit before starting and that the limit is an operational cutoff, not a target, so it is not pressured to cut corners. When the limit expires, the subagent is stopped and a user prompt is injected asking it to return a summary of completed work, outstanding work, and any limiting factors or blockers so the calling agent can continue or redistribute the work. Override the limit with maxTurns (top-level or per task/chain item; 0 disables the limit).`,
                         `Session logs: every invocation's full session is written live (pi JSONL session format) and archived under ${path.join(getAgentDir(), SESSION_LOG_SUBDIR)}; each result reports its log as a "Session log: <path>" line — read it to debug failed, crashed, or aborted subagent runs.`,
                 ].join(" "),
                 parameters: SubagentParams,
