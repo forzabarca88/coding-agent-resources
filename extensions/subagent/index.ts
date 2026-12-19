@@ -47,6 +47,7 @@ import { type AgentConfig, type AgentScope, discoverAgents } from "./agents.ts";
 
 const MAX_PARALLEL_TASKS = 8;
 const MAX_CONCURRENCY = 4;
+const DEFAULT_MAX_TURNS = 150;
 const COLLAPSED_ITEM_COUNT = 10;
 const COMMAND_PREVIEW_CHARS = 60;
 const ARGS_PREVIEW_CHARS = 50;
@@ -132,8 +133,12 @@ function formatNetworkResumes(count: number): string {
  */
 function formatResultMeta(r: SingleResult): string {
         const parts: string[] = [];
-        const usageStr = formatUsageStats(r.usage, r.model);
+        // Once the limit is reached the summary response adds one more assistant
+        // turn; don't display that as `N+1 turns (limit N)`. The separate
+        // ``turn limit reached`` marker below still reports the limit.
+        const usageStr = formatUsageStats(r.usage, r.model, r.turnLimitReached ? undefined : r.maxTurns);
         if (usageStr) parts.push(usageStr);
+        if (r.turnLimitReached) parts.push(r.maxTurns > 0 ? `turn limit reached (${r.maxTurns})` : "turn limit reached");
         if (r.durationMs) {
                 parts.push(formatDuration(r.durationMs));
                 if (r.compactions > 0) parts.push(formatCompactions(r.compactions));
@@ -141,6 +146,82 @@ function formatResultMeta(r: SingleResult): string {
         }
         return parts.join(" · ");
 }
+
+/**
+ * Resolve a caller-supplied turn limit. Omitted or invalid values fall back to
+ * the default; 0 explicitly disables the limit (unlimited turns).
+ */
+function resolveMaxTurns(value: unknown, fallback = DEFAULT_MAX_TURNS): number {
+        if (value === undefined || value === null) return fallback;
+        const parsed =
+                typeof value === "number"
+                        ? value
+                        : typeof value === "string" && value.trim()
+                                ? Number(value)
+                                : Number.NaN;
+        if (!Number.isInteger(parsed) || parsed < 0) return fallback;
+        return parsed;
+}
+
+/** System-prompt section that tells the subagent its turn budget before work starts. */
+function buildTurnLimitSystemPrompt(maxTurns: number): string {
+        if (maxTurns <= 0) return "";
+        return [
+                "",
+                "",
+                "## Turn limit",
+                `You have a hard limit of ${maxTurns} turns for this task (a turn is one assistant response together with any tool calls it makes).`,
+                `If you reach ${maxTurns} turns, you will receive a user message instructing you to stop immediately and return a summary of the work completed, the work outstanding, and the challenges that caused you to reach the limit.`,
+                "Work efficiently. Once you receive that turn-limit message, your only remaining action is to return the requested summary text.",
+        ].join("\n");
+}
+
+/** User prompt injected into the (resumed) subagent session when the turn limit expires. */
+function buildTurnLimitPrompt(maxTurns: number): string {
+        return [
+                `[TURN LIMIT REACHED] You have reached your turn limit of ${maxTurns} turns.`,
+                "Stop work immediately: do not call any tools and do not make any further changes.",
+                "Return a summary covering: (1) the work completed so far, (2) the work outstanding, and (3) the challenges or blockers that caused you to reach the turn limit.",
+                "This summary will be used by the calling agent to redistribute the remaining work across subsequent subagent calls.",
+        ].join(" ");
+}
+
+function turnLimitResultNote(result: SingleResult): string {
+        if (!result.turnLimitReached) return "";
+        const limit = result.maxTurns > 0 ? ` (${result.maxTurns} turns)` : "";
+        return `\n\n[Turn limit reached${limit}. The subagent was stopped and asked to summarize completed work, outstanding work, and blockers so the work can be redistributed.]`;
+}
+
+function chainTurnLimitNote(results: SingleResult[]): string {
+        return results
+                .filter((r) => r.turnLimitReached)
+                .map(
+                        (r) =>
+                                `[Turn limit reached at step ${r.step} (${r.agent})${r.maxTurns > 0 ? ` (${r.maxTurns} turns)` : ""}. The subagent was stopped and asked to summarize completed work, outstanding work, and blockers.]`,
+                )
+                .join("\n");
+}
+
+/**
+ * Child-process extension that aborts the agent loop at the exact turn-limit
+ * boundary (same mechanism as extensions/hold.ts: `ctx.abort()` on `turn_end`
+ * makes the next LLM call fail before provider work). This closes the small
+ * race where the parent only receives `turn_end` over stdout after the child
+ * has already started preparing the next turn.
+ */
+const TURN_LIMIT_EXTENSION_SOURCE = `export default function (pi: any) {
+        const raw = process.env.PI_SUBAGENT_TURN_LIMIT;
+        const limit = raw ? Number.parseInt(raw, 10) : 0;
+        if (!Number.isFinite(limit) || limit <= 0) return;
+        let turns = 0;
+        pi.on("turn_end", (event: any, ctx: any) => {
+                const msg = event?.message;
+                if (msg?.role === "assistant" && (msg.stopReason === "error" || msg.stopReason === "aborted")) return;
+                turns++;
+                if (turns >= limit) ctx.abort();
+        });
+}
+`;
 
 function formatUsageStats(
         usage: {
@@ -157,9 +238,14 @@ function formatUsageStats(
                 lastCacheWrite?: number;
         },
         model?: string,
+        maxTurns?: number,
 ): string {
         const parts: string[] = [];
-        if (usage.turns) parts.push(`${usage.turns} turn${usage.turns > 1 ? "s" : ""}`);
+        const turns = usage.turns ?? 0;
+        if (turns || (maxTurns && maxTurns > 0)) {
+                const turnText = `${turns} turn${turns === 1 ? "" : "s"}`;
+                parts.push(maxTurns && maxTurns > 0 ? `${turnText} (limit ${maxTurns})` : turnText);
+        }
         if (usage.input) parts.push(`↑${formatTokens(usage.input)}`);
         if (usage.output) parts.push(`↓${formatTokens(usage.output)}`);
         if (usage.cacheRead) parts.push(`R${formatTokens(usage.cacheRead)}`);
@@ -284,6 +370,10 @@ interface SingleResult {
         durationMs?: number;
         compactions: number;
         networkResumes: number;
+        /** Turn budget applied to this invocation (0 = unlimited). */
+        maxTurns: number;
+        /** True when the turn limit expired and the subagent was asked to summarize. */
+        turnLimitReached: boolean;
         /** Path to the archived session log (pi JSONL session format); set when the session was persisted. */
         logPath?: string;
         liveThinking?: string;
@@ -310,7 +400,7 @@ function getFinalOutput(messages: Message[]): string {
 }
 
 function isFailedResult(result: SingleResult): boolean {
-        return result.exitCode !== 0 || result.stopReason === "error" || result.stopReason === "aborted";
+        return result.exitCode !== -1 && (result.exitCode !== 0 || result.stopReason === "error" || result.stopReason === "aborted");
 }
 
 function getResultOutput(result: SingleResult): string {
@@ -587,7 +677,8 @@ async function runSingleAgent(
         onUpdate: OnUpdateCallback | undefined,
         makeDetails: (results: SingleResult[]) => SubagentDetails,
         currentModel: string,
-        modelOverride?: string,
+        modelOverride: string | undefined,
+        maxTurns: number,
 ): Promise<SingleResult> {
         const agent = agents.find((a) => a.name === agentName);
 
@@ -603,6 +694,8 @@ async function runSingleAgent(
                         usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, contextTokens: 0, turns: 0, lastInput: 0, lastOutput: 0, lastCacheRead: 0, lastCacheWrite: 0 },
                         compactions: 0,
                         networkResumes: 0,
+                        maxTurns,
+                        turnLimitReached: false,
                         step,
                 };
         }
@@ -630,13 +723,16 @@ async function runSingleAgent(
                 agent: agentName,
                 agentSource: agent.source,
                 task,
-                exitCode: 0,
+                // -1 = still running (matches the parallel-mode running sentinel).
+                exitCode: -1,
                 messages: [],
                 stderr: "",
                 usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, contextTokens: 0, turns: 0, lastInput: 0, lastOutput: 0, lastCacheRead: 0, lastCacheWrite: 0 },
                 model: modelToUse,
                 compactions: 0,
                 networkResumes: 0,
+                maxTurns,
+                turnLimitReached: false,
                 step,
         };
 
@@ -669,27 +765,48 @@ async function runSingleAgent(
         try {
                 const baseArgs: string[] = ["--mode", "json", "-p", "--session", sessionPath];
                 baseArgs.push("--model", modelToUse);
-                if (agent.tools && agent.tools.length > 0) baseArgs.push("--tools", agent.tools.join(","));
-                if (agent.systemPrompt.trim()) {
+                const systemPrompt = `${agent.systemPrompt}${buildTurnLimitSystemPrompt(maxTurns)}`;
+                if (systemPrompt.trim()) {
                         const promptPath = path.join(tmpDir, `prompt-${agent.name.replace(/[^\w.-]+/g, "_")}.md`);
                         await withFileMutationQueue(promptPath, async () => {
-                                await fs.promises.writeFile(promptPath, agent.systemPrompt, { encoding: "utf-8", mode: 0o600 });
+                                await fs.promises.writeFile(promptPath, systemPrompt, { encoding: "utf-8", mode: 0o600 });
                         });
                         baseArgs.push("--append-system-prompt", promptPath);
                 }
+                let turnLimitExtensionPath: string | undefined;
+                const workArgs = [...baseArgs];
+                if (agent.tools && agent.tools.length > 0) workArgs.push("--tools", agent.tools.join(","));
+                if (maxTurns > 0) {
+                        turnLimitExtensionPath = path.join(tmpDir, "turn-limit-extension.ts");
+                        await fs.promises.writeFile(turnLimitExtensionPath, TURN_LIMIT_EXTENSION_SOURCE, {
+                                encoding: "utf-8",
+                                mode: 0o600,
+                        });
+                        workArgs.push("--extension", turnLimitExtensionPath);
+                }
+                // The summary turn is a text-only response: disable every tool so
+                // the subagent cannot keep working after its turn limit expires.
+                const summaryArgs = [...baseArgs, "--no-tools"];
 
                 const originalPrompt = `Task: ${task}`;
+                const turnLimitPrompt = maxTurns > 0 ? buildTurnLimitPrompt(maxTurns) : "";
                 let prompt = originalPrompt;
+                let phase: "work" | "summary" = "work";
+                let totalTurns = 0;
                 let wasAborted = false;
                 let transientResumes = 0;
-                let exitCode: number;
+                let exitCode = 1;
 
                 for (;;) {
                         // One child-process run. `prompt` is the original task on the
-                        // first run and a continuation note on resumed runs; everything
-                        // else is identical (same session file, model, tools, system
-                        // prompt), so a resume continues the exact same conversation.
+                        // first run and a continuation note on resumed runs. A work
+                        // run stopped at the turn limit is followed by a text-only
+                        // summary run on the same session with the limit prompt
+                        // injected as a user message.
                         wasAborted = false;
+                        let stopChildForTurnLimit = false;
+                        let stopChildForSummary = false;
+                        const remainingTurns = phase === "work" && maxTurns > 0 ? Math.max(0, maxTurns - totalTurns) : 0;
                         // Snapshot the transcript/stderr so the run can be
                         // classified on its own output: earlier runs' error
                         // frames must not make a crash during resumption look
@@ -697,14 +814,20 @@ async function runSingleAgent(
                         const messagesBefore = currentResult.messages.length;
                         const stderrBefore = currentResult.stderr.length;
                         exitCode = await new Promise<number>((resolve) => {
-                                const invocation = getPiInvocation([...baseArgs, prompt]);
+                                const invocation = getPiInvocation([...(phase === "work" ? workArgs : summaryArgs), prompt]);
                                 const proc = spawn(invocation.command, invocation.args, {
                                         cwd: cwd ?? defaultCwd,
                                         shell: false,
                                         stdio: ["ignore", "pipe", "pipe"],
                                         // Propagate the nesting depth so the child knows it is a
                                         // subagent and refuses to register the `subagent` tool.
-                                        env: { ...process.env, PI_SUBAGENT_DEPTH: String(SUBAGENT_DEPTH + 1) },
+                                        // PI_SUBAGENT_TURN_LIMIT is consumed by the injected
+                                        // turn-limit extension to abort at the exact boundary.
+                                        env: {
+                                                ...process.env,
+                                                PI_SUBAGENT_DEPTH: String(SUBAGENT_DEPTH + 1),
+                                                PI_SUBAGENT_TURN_LIMIT: String(remainingTurns),
+                                        },
                                 });
                                 let buffer = "";
 
@@ -718,6 +841,10 @@ async function runSingleAgent(
                                 const liveParts = new Map<number, LivePart>();
 
                                 const processLine = (line: string) => {
+                                        // Once the turn limit (or the summary turn) has
+                                        // triggered a kill, ignore any events already
+                                        // buffered from the dying child.
+                                        if (stopChildForTurnLimit || stopChildForSummary) return;
                                         if (!line.trim()) return;
                                         let event: any;
                                         try {
@@ -810,6 +937,33 @@ async function runSingleAgent(
                                                 emitUpdate();
                                         }
 
+                                        // A turn is one assistant response plus its tool calls; pi
+                                        // emits turn_end after both are persisted. Enforce the
+                                        // limit at this boundary: stop the work run immediately
+                                        // and resume the same session with the turn-limit user
+                                        // prompt. The summary run gets exactly one turn (tools are
+                                        // disabled) and is stopped as soon as that turn ends.
+                                        if (event.type === "turn_end") {
+                                                const msg = event.message as Message | undefined;
+                                                const errorTurn =
+                                                        msg?.role === "assistant" && (msg.stopReason === "error" || msg.stopReason === "aborted");
+                                                // Provider-error/abort frames are not completed work turns.
+                                                if (!errorTurn) totalTurns++;
+                                                if (phase === "work") {
+                                                        if (!errorTurn && maxTurns > 0 && totalTurns >= maxTurns) {
+                                                                stopChildForTurnLimit = true;
+                                                                emitStatus(
+                                                                        `Turn limit of ${maxTurns} turns reached. Stopping the subagent and requesting a summary...`,
+                                                                );
+                                                                proc.kill("SIGKILL");
+                                                        }
+                                                } else if (msg?.role === "assistant" && !errorTurn) {
+                                                        stopChildForSummary = true;
+                                                        proc.kill("SIGKILL");
+                                                }
+                                                return;
+                                        }
+
                                         // Count completed compactions in this session. pi emits `compaction_end`
                                         // with a `result` only when the compaction succeeded; aborted/failed
                                         // compactions (including a failed overflow-recovery retry) carry
@@ -836,8 +990,10 @@ async function runSingleAgent(
                                 });
 
                                 let killProc: (() => void) | null = null;
+                                let killTimer: ReturnType<typeof setTimeout> | undefined;
                                 const detachAbort = () => {
                                         if (signal && killProc) signal.removeEventListener("abort", killProc);
+                                        if (killTimer) clearTimeout(killTimer);
                                 };
 
                                 proc.on("close", (code) => {
@@ -855,8 +1011,8 @@ async function runSingleAgent(
                                         killProc = () => {
                                                 wasAborted = true;
                                                 proc.kill("SIGTERM");
-                                                setTimeout(() => {
-                                                        if (!proc.killed) proc.kill("SIGKILL");
+                                                killTimer = setTimeout(() => {
+                                                        if (proc.exitCode === null) proc.kill("SIGKILL");
                                                 }, 5000);
                                         };
                                         if (signal.aborted) killProc();
@@ -865,7 +1021,16 @@ async function runSingleAgent(
                         });
 
                         if (wasAborted) throw new Error("Subagent was aborted");
-                        currentResult.exitCode = exitCode;
+
+                        if (phase === "summary" && stopChildForSummary) break;
+
+                        if (phase === "work" && stopChildForTurnLimit) {
+                                if (signal?.aborted) throw new Error("Subagent was aborted");
+                                phase = "summary";
+                                currentResult.turnLimitReached = true;
+                                prompt = turnLimitPrompt;
+                                continue;
+                        }
 
                         // Classify this run only (see the snapshot above).
                         const runStderr = currentResult.stderr.slice(stderrBefore).trim();
@@ -893,12 +1058,20 @@ async function runSingleAgent(
                         const sleepOutcome = await abortableSleep(delayMs, signal);
                         if (sleepOutcome === "aborted" || signal?.aborted) throw new Error("Subagent was aborted");
 
-                        // If the child never persisted anything (it died before the
-                        // session file was created) there is nothing to resume: rerun
-                        // the original task instead of a continuation prompt.
-                        prompt = sessionHasContent(sessionPath) ? buildContinuationPrompt(reason, Boolean(lastAssistant)) : originalPrompt;
+                        // In the summary phase always re-inject the turn-limit prompt:
+                        // a generic "continue the task" continuation would defeat the
+                        // stop-and-summarize contract. In the work phase resume the
+                        // conversation, or rerun the original task if nothing was persisted.
+                        if (phase === "summary") {
+                                prompt = turnLimitPrompt;
+                        } else {
+                                prompt = sessionHasContent(sessionPath)
+                                        ? buildContinuationPrompt(reason, Boolean(lastAssistant))
+                                        : originalPrompt;
+                        }
                 }
 
+                currentResult.exitCode = exitCode;
                 currentResult.networkResumes = transientResumes;
                 // Only mark the session as having run to completion (setting `durationMs`)
                 // on the non-aborted path. The compaction count is gated on `durationMs`,
@@ -925,6 +1098,12 @@ async function runSingleAgent(
         }
 }
 
+const MaxTurnsSchema = Type.Integer({
+        minimum: 0,
+        description:
+                "Maximum number of assistant turns before the subagent is stopped and asked to summarize its work. Default: 150. Set to 0 for unlimited turns. A per-item maxTurns overrides the top-level value.",
+});
+
 const TaskItem = Type.Object({
         agent: Type.String({ description: "Name of the agent to invoke" }),
         task: Type.String({ description: "Task to delegate to the agent" }),
@@ -935,6 +1114,7 @@ const TaskItem = Type.Object({
                                 "Model override for this task as a canonical `provider/id` reference (e.g. `openrouter/z-ai/glm-5.2`). Takes precedence over the top-level `models` map and the agent's frontmatter `model`.",
                 }),
         ),
+        maxTurns: Type.Optional(MaxTurnsSchema),
 });
 
 const ChainItem = Type.Object({
@@ -947,6 +1127,7 @@ const ChainItem = Type.Object({
                                 "Model override for this chain step as a canonical `provider/id` reference (e.g. `openrouter/z-ai/glm-5.2`). Takes precedence over the top-level `models` map and the agent's frontmatter `model`.",
                 }),
         ),
+        maxTurns: Type.Optional(MaxTurnsSchema),
 });
 
 const AgentScopeSchema = StringEnum(["user", "project", "both"] as const, {
@@ -991,6 +1172,7 @@ const SubagentParams = Type.Object({
                                 "Per-agent model overrides mapping agent name to a canonical `provider/id` reference (e.g. `{ 'worker': 'lmstudio/qwen3.6-27b', 'reviewer': 'openrouter/z-ai/glm-5.2' }`). Applies to all modes. Lets you assign different models to different agents at invocation time without editing agent markdown.",
                 }),
         ),
+        maxTurns: Type.Optional(MaxTurnsSchema),
 });
 
 export default function (pi: ExtensionAPI) {
@@ -1012,6 +1194,7 @@ export default function (pi: ExtensionAPI) {
                         `Default agent scope is "user" (from ${path.join(getAgentDir(), "agents")}).`,
                         `To enable project-local agents in ${CONFIG_DIR_NAME}/agents, set agentScope: "both" (or "project").`,
                         "Per-agent models: pass `models` ({agentName: \"provider/id\"}) to assign different models per agent without editing agent markdown, or `model` (single mode) / per-item `model` for a single invocation. Overrides take precedence over the agent's frontmatter `model` and the parent's current model.",
+                        `Turn limits: subagents default to a ${DEFAULT_MAX_TURNS}-turn limit (the subagent is told its limit before starting). When the limit expires, the subagent is stopped and a user prompt is injected asking it to return a summary of completed work, outstanding work, and blockers so the calling agent can redistribute the work. Override the limit with maxTurns (top-level or per task/chain item; 0 disables the limit).`,
                         `Session logs: every invocation's full session is written live (pi JSONL session format) and archived under ${path.join(getAgentDir(), SESSION_LOG_SUBDIR)}; each result reports its log as a "Session log: <path>" line — read it to debug failed, crashed, or aborted subagent runs.`,
                 ].join(" "),
                 parameters: SubagentParams,
@@ -1117,30 +1300,44 @@ export default function (pi: ExtensionAPI) {
                                                 makeDetails("chain"),
                                                 currentModel,
                                                 step.model ?? params.models?.[step.agent],
+                                                resolveMaxTurns(step.maxTurns, resolveMaxTurns(params.maxTurns)),
                                         );
                                         results.push(result);
 
                                         const isError = isFailedResult(result);
                                         if (isError) {
                                                 const errorMsg = getResultOutput(result);
+                                                const limitNotes = chainTurnLimitNote(results);
                                                 const logNote = result.logPath ? `\n\nSession log: ${result.logPath}` : "";
                                                 return {
-                                                        content: [{ type: "text", text: `Chain stopped at step ${i + 1} (${step.agent}): ${errorMsg}${logNote}` }],
+                                                        content: [
+                                                                {
+                                                                        type: "text",
+                                                                        text: `Chain stopped at step ${i + 1} (${step.agent}): ${errorMsg}${limitNotes ? `\n\n${limitNotes}` : ""}${logNote}`,
+                                                                },
+                                                        ],
                                                         details: makeDetails("chain")(results),
                                                         isError: true,
                                                 };
                                         }
-                                        previousOutput = getFinalOutput(result.messages);
+                                        const stepOutput = getFinalOutput(result.messages);
+                                        // Tell the next step that its input is a partial
+                                        // turn-limit summary, not completed work.
+                                        previousOutput = result.turnLimitReached
+                                                ? `${stepOutput}\n\n[Note: step ${i + 1} (${step.agent}) reached its turn limit${result.maxTurns > 0 ? ` (${result.maxTurns} turns)` : ""} and returned a partial summary. Treat its work as incomplete.]`
+                                                : stepOutput;
                                 }
                                 const logLines = results
                                         .filter((r) => r.logPath)
                                         .map((r) => `  step ${r.step} (${r.agent}): ${r.logPath}`)
                                         .join("\n");
+                                const finalResult = results[results.length - 1];
+                                const limitNotes = chainTurnLimitNote(results);
                                 return {
                                         content: [
                                                 {
                                                         type: "text",
-                                                        text: `${getFinalOutput(results[results.length - 1].messages) || "(no output)"}${logLines ? `\n\nSession logs:\n${logLines}` : ""}`,
+                                                        text: `${getFinalOutput(finalResult.messages) || "(no output)"}${limitNotes ? `\n\n${limitNotes}` : ""}${logLines ? `\n\nSession logs:\n${logLines}` : ""}`,
                                                 },
                                         ],
                                         details: makeDetails("chain")(results),
@@ -1174,6 +1371,11 @@ export default function (pi: ExtensionAPI) {
                                                 usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, contextTokens: 0, turns: 0, lastInput: 0, lastOutput: 0, lastCacheRead: 0, lastCacheWrite: 0 },
                                                 compactions: 0,
                                                 networkResumes: 0,
+                                                maxTurns: resolveMaxTurns(
+                                                        params.tasks[i].maxTurns,
+                                                        resolveMaxTurns(params.maxTurns),
+                                                ),
+                                                turnLimitReached: false,
                                         };
                                 }
 
@@ -1209,6 +1411,7 @@ export default function (pi: ExtensionAPI) {
                                                 makeDetails("parallel"),
                                                 currentModel,
                                                 t.model ?? params.models?.[t.agent],
+                                                resolveMaxTurns(t.maxTurns, resolveMaxTurns(params.maxTurns)),
                                         );
                                         allResults[index] = result;
                                         emitParallelUpdate();
@@ -1222,7 +1425,7 @@ export default function (pi: ExtensionAPI) {
                                                 ? `failed${r.stopReason && r.stopReason !== "end" ? ` (${r.stopReason})` : ""}`
                                                 : "completed";
                                         const logNote = r.logPath ? `\n\nSession log: ${r.logPath}` : "";
-                                        return `### [${r.agent}] ${status}\n\n${output}${logNote}`;
+                                        return `### [${r.agent}] ${status}\n\n${output}${turnLimitResultNote(r)}${logNote}`;
                                 });
                                 return {
                                         content: [
@@ -1248,19 +1451,30 @@ export default function (pi: ExtensionAPI) {
                                         makeDetails("single"),
                                         currentModel,
                                         params.model ?? params.models?.[params.agent],
+                                        resolveMaxTurns(params.maxTurns),
                                 );
                                 const isError = isFailedResult(result);
                                 const logNote = result.logPath ? `\n\nSession log: ${result.logPath}` : "";
                                 if (isError) {
                                         const errorMsg = getResultOutput(result);
                                         return {
-                                                content: [{ type: "text", text: `Agent ${result.stopReason || "failed"}: ${errorMsg}${logNote}` }],
+                                                content: [
+                                                        {
+                                                                type: "text",
+                                                                text: `Agent ${result.stopReason || "failed"}: ${errorMsg}${turnLimitResultNote(result)}${logNote}`,
+                                                        },
+                                                ],
                                                 details: makeDetails("single")([result]),
                                                 isError: true,
                                         };
                                 }
                                 return {
-                                        content: [{ type: "text", text: `${getFinalOutput(result.messages) || "(no output)"}${logNote}` }],
+                                        content: [
+                                                {
+                                                        type: "text",
+                                                        text: `${getFinalOutput(result.messages) || "(no output)"}${turnLimitResultNote(result)}${logNote}`,
+                                                },
+                                        ],
                                         details: makeDetails("single")([result]),
                                 };
                         }
@@ -1343,8 +1557,13 @@ export default function (pi: ExtensionAPI) {
 
                         if (details.mode === "single" && details.results.length === 1) {
                                 const r = details.results[0];
+                                const isRunning = r.exitCode === -1;
                                 const isError = isFailedResult(r);
-                                const icon = isError ? theme.fg("error", "✗") : theme.fg("success", "✓");
+                                const icon = isRunning
+                                        ? theme.fg("warning", "⏳")
+                                        : isError
+                                                ? theme.fg("error", "✗")
+                                                : theme.fg("success", "✓");
                                 const displayItems = getDisplayItems(r.messages);
                                 const finalOutput = getFinalOutput(r.messages);
 
@@ -1421,24 +1640,36 @@ export default function (pi: ExtensionAPI) {
                         };
 
                         if (details.mode === "chain") {
-                                const successCount = details.results.filter((r) => r.exitCode === 0).length;
-                                const icon = successCount === details.results.length ? theme.fg("success", "✓") : theme.fg("error", "✗");
+                                const runningSteps = details.results.filter((r) => r.exitCode === -1).length;
+                                const failedSteps = details.results.filter((r) => r.exitCode !== -1 && isFailedResult(r)).length;
+                                const successCount = details.results.filter((r) => r.exitCode !== -1 && !isFailedResult(r)).length;
+                                const isRunning = runningSteps > 0;
+                                const icon = isRunning
+                                        ? theme.fg("warning", "⏳")
+                                        : failedSteps > 0
+                                                ? theme.fg("error", "✗")
+                                                : theme.fg("success", "✓");
+                                const status = isRunning
+                                        ? `${details.results.length - runningSteps}/${details.results.length} steps done, ${runningSteps} running`
+                                        : `${successCount}/${details.results.length} steps`;
 
                                 if (expanded) {
                                         const container = new Container();
                                         container.addChild(
                                                 new Text(
-                                                        icon +
-                                                                " " +
-                                                                theme.fg("toolTitle", theme.bold("chain ")) +
-                                                                theme.fg("accent", `${successCount}/${details.results.length} steps`),
+                                                        icon + " " + theme.fg("toolTitle", theme.bold("chain ")) + theme.fg("accent", status),
                                                         0,
                                                         0,
                                                 ),
                                         );
 
                                         for (const r of details.results) {
-                                                const rIcon = r.exitCode === 0 ? theme.fg("success", "✓") : theme.fg("error", "✗");
+                                                const rIcon =
+                                                        r.exitCode === -1
+                                                                ? theme.fg("warning", "⏳")
+                                                                : isFailedResult(r)
+                                                                        ? theme.fg("error", "✗")
+                                                                        : theme.fg("success", "✓");
                                                 const displayItems = getDisplayItems(r.messages);
                                                 const finalOutput = getFinalOutput(r.messages);
 
@@ -1495,15 +1726,18 @@ export default function (pi: ExtensionAPI) {
 
                                 // Collapsed view
                                 let text =
-                                        icon +
-                                        " " +
-                                        theme.fg("toolTitle", theme.bold("chain ")) +
-                                        theme.fg("accent", `${successCount}/${details.results.length} steps`);
+                                        icon + " " + theme.fg("toolTitle", theme.bold("chain ")) + theme.fg("accent", status);
                                 for (const r of details.results) {
-                                        const rIcon = r.exitCode === 0 ? theme.fg("success", "✓") : theme.fg("error", "✗");
+                                        const rIcon =
+                                                r.exitCode === -1
+                                                        ? theme.fg("warning", "⏳")
+                                                        : isFailedResult(r)
+                                                                ? theme.fg("error", "✗")
+                                                                : theme.fg("success", "✓");
                                         const displayItems = getDisplayItems(r.messages);
                                         text += `\n\n${theme.fg("muted", `─── Step ${r.step}: `)}${theme.fg("accent", r.agent)} ${rIcon}`;
-                                        if (displayItems.length === 0) text += `\n${theme.fg("muted", "(no output)")}`;
+                                        if (displayItems.length === 0)
+                                                text += `\n${theme.fg("muted", r.exitCode === -1 ? "(running...)" : "(no output)")}`;
                                         else text += `\n${renderDisplayItems(displayItems, 5)}`;
                                         const stepMeta = formatResultMeta(r);
                                         if (stepMeta) text += `\n${theme.fg("dim", stepMeta)}`;
@@ -1604,10 +1838,8 @@ export default function (pi: ExtensionAPI) {
                                         if (displayItems.length === 0)
                                                 text += `\n${theme.fg("muted", r.exitCode === -1 ? "(running...)" : "(no output)")}`;
                                         else text += `\n${renderDisplayItems(displayItems, 5)}`;
-                                        if (r.exitCode !== -1) {
-                                                const taskMeta = formatResultMeta(r);
-                                                if (taskMeta) text += `\n${theme.fg("dim", taskMeta)}`;
-                                        }
+                                        const taskMeta = formatResultMeta(r);
+                                        if (taskMeta) text += `\n${theme.fg("dim", taskMeta)}`;
                                 }
                                 if (!isRunning) {
                                         const usageStr = formatUsageStats(aggregateUsage(details.results));

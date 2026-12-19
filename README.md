@@ -62,7 +62,7 @@ Pi extensions that add new functionality:
 - **hold.ts** - Registers `/hold` toggle command: deferred ESC that stops the session at the end of the current agent turn, rejecting mid-run submissions while armed (repeat `/hold` to disarm; pi stays open)
 - **provider-health-check.ts** - Monitors LLM provider health
 - **success-tone.ts** - Adjusts model tone for successful completions
-- **subagent/** - Subagent management extension
+- **subagent/** - Subagent management extension (includes a default 150-turn limit with stop-and-summarize handoff and per-call override)
 
 ### Prompts
 

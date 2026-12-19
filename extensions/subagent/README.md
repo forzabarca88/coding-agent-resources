@@ -28,6 +28,7 @@ This extension provides enhanced subagent capabilities, allowing for more sophis
   - Live thinking tail in the expanded panel: streams the last 15 lines of a reasoning model's thinking in realtime (throttled), cleared at each turn end so finalized reasoning is never retained or surfaced to the parent context
   - Live response tail in the expanded panel: streams the last 15 lines of the assistant's response text in realtime (throttled, same mechanism as the thinking tail); cleared at each turn end, after which the finalized text renders as Markdown in the Output section
   - Result view rendering: the expanded panel (Ctrl+O) shows every step in full — complete commands and tool arguments, never truncated — while the collapsed view keeps compact one-line previews (commands capped at 60 chars, generic arguments at 50)
+  - Turn limits: subagents default to a 150-turn limit, visible in the UI as e.g. `4 turns (limit 150)` while running and overridable per invocation or per task/chain step via `maxTurns`. The subagent is told its limit before work starts; when the limit expires the run is stopped, a summary user prompt is injected, and the final text-only summary reports completed work, outstanding work, and blockers so the calling agent can redistribute the remaining work — see [Turn Limits](#turn-limits)
   - Compaction count in the result panel: the number of times the subagent session was compacted (successful `compaction_end` events) is shown next to the session duration in the completed result summary line
   - Network resilience: survives transient provider/network failures (timeouts, connection drops, 5xx/429 responses, DNS errors) by resuming the invocation's private session after exponential backoff — see [Network Resilience](#network-resilience); the number of resumptions is reported in the completed result summary line (e.g. `2 network resumes`)
   - Session logging: each invocation's session is written live (pi's native JSONL session format) and archived under the agent dir when the run ends — success, error, or abort — so the calling agent can inspect the full session of a failed or interrupted subagent; every result reports its log path — see [Session Logging](#session-logging)
@@ -100,6 +101,7 @@ session) or constants in `index.ts`:
 | `PI_SUBAGENT_DEPTH` | `0` | Set automatically by the extension; do not set manually |
 | `MAX_PARALLEL_TASKS` (code constant) | `8` | Hard cap on `tasks` array length |
 | `MAX_CONCURRENCY` (code constant) | `4` | Max simultaneous subagent processes |
+| `DEFAULT_MAX_TURNS` (code constant) | `150` | Default turn limit for each subagent; override per call/item with `maxTurns` (`0` = unlimited) |
 | `MAX_SESSION_LOGS` (code constant) | `50` | Session logs kept under `<agent dir>/subagent-sessions/` before older ones are pruned |
 
 ## API
@@ -113,8 +115,9 @@ interface SubagentParams {
   cwd?: string;        // Working directory
   model?: string;      // Model override, canonical `provider/id` (single mode)
   models?: Record<string, string>;  // Per-agent model overrides
-  tasks?: Array<{ agent: string; task: string; cwd?: string; model?: string }>;  // Parallel mode
-  chain?: Array<{ agent: string; task: string; cwd?: string; model?: string }>;  // Sequential mode, {previous} placeholder
+  maxTurns?: number;   // Turn limit, default 150; 0 disables the limit
+  tasks?: Array<{ agent: string; task: string; cwd?: string; model?: string; maxTurns?: number }>;  // Parallel mode
+  chain?: Array<{ agent: string; task: string; cwd?: string; model?: string; maxTurns?: number }>;  // Sequential mode, {previous} placeholder
 }
 ```
 
@@ -123,6 +126,43 @@ interface SubagentParams {
 - **single**: Execute one subagent (`agent` + `task`)
 - **parallel**: Execute multiple subagents concurrently (`tasks`)
 - **chain**: Execute subagents sequentially with context passing (`chain`, `{previous}` placeholder)
+
+## Turn Limits
+
+Each subagent invocation has a default turn limit of **150 turns** (`DEFAULT_MAX_TURNS`
+in `index.ts`). A turn is one assistant response together with any tool calls it
+makes (`turn_end`); provider error/abort frames do not count toward the limit.
+The calling agent can override the limit with `maxTurns` (top-level for all
+tasks, or per `tasks`/`chain` item; `0` disables the limit).
+
+Before the subagent starts work, its system prompt states the exact turn limit
+and explains what happens when it is reached. While the subagent is running its
+turn count and limit are shown in the UI result meta, e.g. `4 turns (limit 150)`.
+
+When the limit expires at the end of a turn:
+
+1. The work run is stopped at that turn boundary. The child runs an injected
+   extension that aborts the agent loop before the next LLM call (the same
+   `turn_end` + `ctx.abort()` mechanism as `hold.ts`), and the parent also
+   terminates the work process.
+2. The same session is resumed with a text-only child process (all tools
+   disabled) and a user prompt is injected telling the subagent it has reached
+   its turn limit and must stop immediately. The prompt requires a summary of:
+   - the work completed,
+   - the work outstanding, and
+   - the challenges/blockers that caused the limit to be reached.
+3. That summary becomes the subagent result returned to the calling agent (with
+   a `[Turn limit reached ...]` note and `turnLimitReached: true` in result
+   details), so the calling agent can split the remaining work across
+   subsequent subagent calls. The summary turn still counts in usage totals.
+   In chain mode a limited step's summary is annotated as partial before being
+   passed as `{previous}`, and every limited step is flagged in the final chain
+   result.
+
+If the summary run itself hits a transient provider/network failure, it is
+retried with the turn-limit prompt again (never a generic "continue the task"
+continuation). A permanent summary failure surfaces as an error result, with
+the turn-limit note still attached.
 
 ## Best Practices
 
@@ -252,7 +292,7 @@ above always win, so the frontmatter value acts as a fallback.
 
 `node --test extensions/subagent/tests/*.test.mjs`
 
-- `resilience.test.mjs` — end-to-end resilience and session-log tests: the test file doubles as a fake `pi` executable
+- `resilience.test.mjs` — end-to-end resilience, turn-limit, and session-log tests: the test file doubles as a fake `pi` executable
 (the extension spawns child pi processes by re-running `process.argv[1]`, so
 when launched with `--mode` the file emulates pi's JSON-mode behaviour,
 including session persistence). Covers: normal completion; recovery from
@@ -261,13 +301,18 @@ the original task plus continuation prompts); no-resume on permanent errors;
 no re-resume when a resumed run crashes without frames (stale cross-run error
 frames must not trigger further resumes, and the surfaced error must be the
 crash, not the stale frame); rerun of the original task when the session file
-was never persisted; abort during a backoff wait; session-log archiving (the
-log is written live, archived after the run under pi's naming convention, its
-path surfaced to the caller, and even an aborted invocation leaves its
-partial log on disk).
+was never persisted; abort during a backoff wait; turn-limit enforcement
+(default/override awareness in the system prompt, stopping at the limit,
+injecting the summary user prompt into the resumed session with tools
+disabled, stopping the summary run after one turn, retrying a transient summary
+failure with the turn-limit prompt, `maxTurns: 0` unlimited mode, and returning
+the summary); session-log archiving (the log is written live, archived after
+the run under pi's naming convention, its path surfaced to the caller, and
+even an aborted invocation leaves its partial log on disk).
 - `render.test.mjs` — result-view rendering: the expanded view shows each step
-  without truncation (full commands and tool arguments) and the collapsed view
-  keeps one-line previews.
+  without truncation (full commands and tool arguments), the collapsed view
+  keeps one-line previews, and a running subagent displays its turn limit
+  alongside the current turn count.
 
 ## See Also
 

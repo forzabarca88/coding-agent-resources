@@ -55,6 +55,8 @@ function makeSingleResult(messages) {
                 },
                 compactions: 0,
                 networkResumes: 0,
+                maxTurns: 150,
+                turnLimitReached: false,
         };
 }
 
@@ -93,4 +95,34 @@ test("collapsed view keeps one-line previews", async () => {
         const out = flatten(tool.renderResult(makeResult("single", [makeSingleResult(TOOL_CALL_MESSAGES)]), { expanded: false }, theme, {}));
         assert.ok(out.includes(`${LONG_COMMAND.slice(0, 60)}...`), `command preview expected:\n${out}`);
         assert.ok(!out.includes(LONG_COMMAND), `full command must not be shown:\n${out}`);
+});
+
+test("running subagent UI shows the turn limit alongside the current turn count", async () => {
+        const tool = await getTool();
+        const running = {
+                ...makeSingleResult([]),
+                exitCode: -1,
+                maxTurns: 150,
+                turnLimitReached: false,
+                usage: { ...makeSingleResult([]).usage, turns: 4 },
+        };
+        const single = flatten(tool.renderResult(makeResult("single", [running]), { expanded: false }, theme, {}));
+        assert.match(single, /4 turns \(limit 150\)/);
+        assert.match(single, /⏳/);
+        assert.doesNotMatch(single, /✗/);
+        const expandedSingle = flatten(tool.renderResult(makeResult("single", [running]), { expanded: true }, theme, {}));
+        assert.match(expandedSingle, /4 turns \(limit 150\)/);
+        const parallel = flatten(tool.renderResult(makeResult("parallel", [running]), { expanded: false }, theme, {}));
+        assert.match(parallel, /4 turns \(limit 150\)/);
+        assert.match(parallel, /⏳/);
+        const chain = flatten(tool.renderResult(makeResult("chain", [{ ...running, step: 1 }]), { expanded: false }, theme, {}));
+        assert.match(chain, /4 turns \(limit 150\)/);
+        assert.match(chain, /0\/1 steps done, 1 running/);
+        assert.match(chain, /⏳/);
+        assert.doesNotMatch(chain, /✗/);
+        const unlimited = flatten(
+                tool.renderResult(makeResult("single", [{ ...running, maxTurns: 0 }]), { expanded: false }, theme, {}),
+        );
+        assert.match(unlimited, /4 turns/);
+        assert.doesNotMatch(unlimited, /limit/);
 });
