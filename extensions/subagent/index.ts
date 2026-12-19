@@ -171,7 +171,7 @@ function buildTurnLimitSystemPrompt(maxTurns: number): string {
                 "",
                 "## Turn limit",
                 `This task has a turn limit of ${maxTurns} turns (a turn is one assistant response together with any tool calls it makes).`,
-                "The limit is an operational cutoff, not a target: continue working normally and thoroughly until the task is complete or the limit is reached, and do not rush, cut corners, or skip verification to finish within it.",
+                "The limit is an operational cutoff, not a target: it should be considered in terms of optimizing your approach but do not rush, cut corners, or skip verification to finish within it.",
                 `If the limit is reached, the run will stop and you will receive a user message instructing you to stop and return a summary of the work completed, the work outstanding, and any limiting factors or blockers (including if the task requires more turns than the limit allows). Reaching the limit is acceptable and is not a failure — the calling agent will use your summary to continue or redistribute the remaining work.`,
         ].join("\n");
 }
@@ -181,7 +181,7 @@ function buildTurnLimitPrompt(maxTurns: number): string {
         return [
                 `[TURN LIMIT REACHED] You have reached the turn limit of ${maxTurns} turns for this run.`,
                 "Stop work now: do not call any tools and do not make any further changes.",
-                "Return a summary covering: (1) the work completed so far, (2) the work outstanding, and (3) anything that limited or blocked progress, including if the task requires more turns than the limit allows.",
+                "Return a summary covering: (1) the work completed so far, (2) the work outstanding, and (3) anything that limited or blocked progress, including if the task requires more turns than the limit allows and should be split more granularly.",
                 "Reaching the limit is not a failure; this summary is expected and will be used by the calling agent to continue or redistribute the remaining work.",
         ].join(" ");
 }
