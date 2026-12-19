@@ -125,12 +125,13 @@
 | lmstudio-jdc-ws/ISTA-DASLab/qwen3.8-flash-next-gsq-rco | Model quant: IQ3_S, KV quant: Q4_0, thinking: medium | 52m 2s | 80227 | 51 | 163000 | No | 0 | 247 | 0 | 2026-11-03 17:06 |
 | lmstudio-jdc-ws/ISTA-DASLab/qwen3.8-27b-gsq-rco | Model quant: IQ3_S, KV quant: Q8_0, thinking: xhigh, MTP | 99m 29s | 133459 | 61 | 196000 | No | 0 | 247 | 0 | 2026-11-08 12:56 |
 | lmstudio-jdc-ws/ISTA-DASLab/qwen3.8-27b-gsq-rco | Model quant: IQ3_S, KV quant: Q8_0, thinking: xhigh, MTP | 112m 15s | 139472 | 77 | 196000 | No | 0 | 247 | 0 | 2026-11-08 14:35 |
-| lmstudio-jdc-ws/unsloth/qwen4-35b-a3b@q4_k_xl | Model quant: Q4_K_XL, KV quant: Q4_0, thinking: xhigh, runtime: ROCm | 92m 50s | 144558 | 65 | 196000 | No | 0 | 247 | 0 | 2026-12-07 18:44 |
-| lmstudio-jdc-ws/unsloth/qwen4-35b-a3b@q4_k_xl | Model quant: Q4_K_XL, KV quant: Q4_0, thinking: xhigh, runtime: ROCm, interrupted, vitest failed, thinking loop possibly related to https://github.com/ggml-org/llama.cpp/issues/33862 | 1m 15s | 28744 | 4 | 196000 | No | 1 | ? | ? | 2026-12-07 20:30 |
-| lmstudio-jdc-ws/unsloth/qwen4-35b-a3b@q4_k_xl | Model quant: Q4_K_XL, KV quant: Q4_0, thinking: xhigh | 60m 56s | 121982 | 51 | 196000 | No | 0 | 247 | 0 | 2026-12-07 20:45 |
-| lmstudio-jdc-ws/unsloth/qwen4-35b-a3b@q4_k_xl | Model quant: Q4_K_XL, KV quant: Q4_0, thinking: xhigh | 69m 0s | 134241 | 66 | 196000 | No | 0 | 247 | 0 | 2026-12-07 21:46 |
-| lmstudio-jdc-ws/unsloth/qwen4-35b-a3b@q4_k_xl | Model quant: Q4_K_XL, KV quant: Q8_0, thinking: xhigh, MTP | 58m 50s | 127236 | 28 | 196000 | No | 0 | 247 | 0 | 2026-12-13 08:25 |
-| lmstudio-jdc-ws/unsloth/qwen4-35b-a3b@q4_k_xl | Model quant: Q4_K_XL, KV quant: Q8_0, thinking: xhigh, MTP | 52m 32s | 129460 | 44 | 196000 | No | 0 | 247 | 0 | 2026-12-13 09:24 |
-| lmstudio-jdc-ws/unsloth/qwen4-35b-a3b@q4_k_xl | Model quant: Q4_K_XL, KV quant: None, thinking: xhigh, MTP | 46m 41s | 112492 | 40 | 196000 | No | 0 | 247 | 0 | 2026-12-13 10:27 |
-| lmstudio-jdc-ws/unsloth/qwen4-35b-a3b@q4_k_xl | Model quant: Q4_K_XL, KV quant: None, thinking: xhigh, MTP | 79m 5s | 159729 | 42 | 196000 | No | 0 | 247 | 0 | 2026-12-13 11:14 |
-| lmstudio-jdc-ws/unsloth/qwen4-35b-a3b@q8_0 | Model quant: Q8_0, KV quant: Q8_0, thinking: xhigh, MTP, vitest failed | 134m 7s | 191889 | 31 | 196000 | No | 1 | 38 | 10 | 2026-12-19 18:56 |
+| lmstudio-jdc-ws/unsloth/qwen4-35b-a3b | Model quant: Q4_K_XL, KV quant: Q4_0, thinking: xhigh, runtime: ROCm | 92m 50s | 144558 | 65 | 196000 | No | 0 | 247 | 0 | 2026-12-07 18:44 |
+| lmstudio-jdc-ws/unsloth/qwen4-35b-a3b | Model quant: Q4_K_XL, KV quant: Q4_0, thinking: xhigh, runtime: ROCm, interrupted, vitest failed, thinking loop possibly related to https://github.com/ggml-org/llama.cpp/issues/33862 | 1m 15s | 28744 | 4 | 196000 | No | 1 | ? | ? | 2026-12-07 20:30 |
+| lmstudio-jdc-ws/unsloth/qwen4-35b-a3b | Model quant: Q4_K_XL, KV quant: Q4_0, thinking: xhigh | 60m 56s | 121982 | 51 | 196000 | No | 0 | 247 | 0 | 2026-12-07 20:45 |
+| lmstudio-jdc-ws/unsloth/qwen4-35b-a3b | Model quant: Q4_K_XL, KV quant: Q4_0, thinking: xhigh | 69m 0s | 134241 | 66 | 196000 | No | 0 | 247 | 0 | 2026-12-07 21:46 |
+| lmstudio-jdc-ws/unsloth/qwen4-35b-a3b | Model quant: Q4_K_XL, KV quant: Q8_0, thinking: xhigh, MTP | 58m 50s | 127236 | 28 | 196000 | No | 0 | 247 | 0 | 2026-12-13 08:25 |
+| lmstudio-jdc-ws/unsloth/qwen4-35b-a3b | Model quant: Q4_K_XL, KV quant: Q8_0, thinking: xhigh, MTP | 52m 32s | 129460 | 44 | 196000 | No | 0 | 247 | 0 | 2026-12-13 09:24 |
+| lmstudio-jdc-ws/unsloth/qwen4-35b-a3b | Model quant: Q4_K_XL, KV quant: None, thinking: xhigh, MTP | 46m 41s | 112492 | 40 | 196000 | No | 0 | 247 | 0 | 2026-12-13 10:27 |
+| lmstudio-jdc-ws/unsloth/qwen4-35b-a3b | Model quant: Q4_K_XL, KV quant: None, thinking: xhigh, MTP | 79m 5s | 159729 | 42 | 196000 | No | 0 | 247 | 0 | 2026-12-13 11:14 |
+| lmstudio-jdc-ws/unsloth/qwen4-35b-a3b | Model quant: Q8_0, KV quant: Q8_0, thinking: xhigh, MTP, vitest failed | 134m 7s | 191889 | 31 | 196000 | Yes | 1 | 38 | 10 | 2026-12-19 18:56 |
+| lmstudio-jdc-ws/unsloth/qwen4-35b-a3b | Model quant: Q8_0, KV quant: Q8_0, thinking: xhigh, MTP, interrupted, vitest failed, thinking hit output limit | 57m 16s | 103404 | 9 | 196000 | No | 1 | ? | ? | 2026-12-19 22:11 |
