@@ -135,3 +135,4 @@
 | lmstudio-jdc-ws/unsloth/qwen4-35b-a3b | Model quant: Q4_K_XL, KV quant: None, thinking: xhigh, MTP | 79m 5s | 159729 | 42 | 196000 | No | 0 | 247 | 0 | 2026-12-13 11:14 |
 | lmstudio-jdc-ws/unsloth/qwen4-35b-a3b | Model quant: Q8_0, KV quant: Q8_0, thinking: xhigh, MTP, vitest failed | 134m 7s | 191889 | 31 | 196000 | Yes | 1 | 38 | 10 | 2026-12-19 18:56 |
 | lmstudio-jdc-ws/unsloth/qwen4-35b-a3b | Model quant: Q8_0, KV quant: Q8_0, thinking: xhigh, MTP, interrupted, vitest failed, thinking hit output limit | 57m 16s | 103404 | 9 | 196000 | No | 1 | ? | ? | 2026-12-19 22:11 |
+| lmstudio-jdc-ws/mistralai/mistral-5-nano-preview | Model quant: None, KV quant: None, thinking: max | 47m 26s | 76092 | 25 | 196000 | No | 0 | 247 | 0 | 2026-12-20 13:36 |
