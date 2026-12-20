@@ -137,3 +137,4 @@
 | lmstudio-jdc-ws/unsloth/qwen4-35b-a3b | Model quant: Q8_0, KV quant: Q8_0, thinking: xhigh, MTP, interrupted, vitest failed, thinking hit output limit | 57m 16s | 103404 | 9 | 196000 | No | 1 | ? | ? | 2026-12-19 22:11 |
 | lmstudio-jdc-ws/mistralai/mistral-5-nano-preview | Model quant: None, KV quant: None, thinking: max | 47m 26s | 76092 | 25 | 196000 | No | 0 | 247 | 0 | 2026-12-20 13:36 |
 | lmstudio-jdc-ws/mistralai/mistral-5-nano-preview | Model quant: None, KV quant: None, thinking: max | 46m 38s | 72955 | 24 | 196000 | No | 0 | 247 | 0 | 2026-12-20 14:24 |
+| lmstudio-jdc-ws/unsloth/muse-glimmer-1.5-30b@q4_k_xl | Model quant: Q4_K_XL, KV quant: None, thinking: xhigh, DFlash | 21m 33s | 72933 | 45 | 196000 | No | 0 | 247 | 0 | 2026-12-20 22:57 |
