@@ -141,3 +141,5 @@
 | lmstudio-jdc-ws/unsloth/muse-glimmer-1.5-30b | Model quant: Q4_K_XL, KV quant: None, thinking: xhigh, DFlash | 18m 42s | 70118 | 25 | 196000 | No | 0 | 247 | 0 | 2026-12-20 23:18 |
 | lmstudio-jdc-ws/unsloth/muse-glimmer-1.5-30b@q4_k_xl | Model
 quant: Q4_K_XL, KV quant: None, thinking: medium, DFlash | 12m 7s | 57764 | 29 | 196000 | No | 0 | 247 | 0 | 2026-12-21 13:54 |
+| lmstudio-jdc-ws/unsloth/muse-glimmer-1.5-30b@q4_k_xl | Model
+quant: Q4_K_XL, KV quant: None, thinking: medium, DFlash | 14m 4s | 68383 | 47 | 196000 | No | 0 | 247 | 0 | 2026-12-21 14:06 |
