@@ -21,6 +21,9 @@ coding-agent-resources/
 ├── LICENSE                   # MIT License
 ├── README.md                 # Repository overview and usage instructions
 ├── install_for_pi.sh         # Installation script for symlinking resources to pi
+├── docker/
+│   ├── Dockerfile.pi         # Builds a pi container image with this repo's resources and the sample models.json installed
+│   └── models.json.example   # Sample localhost OpenAI-compatible endpoint config for pi's models.json (edit for your endpoint)
 ├── agent-evaluation/
 │   ├── README.md             # web-agent evaluation harness documentation
 │   └── run-eval.sh           # Eval runner (appends results to docs/data/eval-results-local.md, or -provider.md with --provider)

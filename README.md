@@ -20,6 +20,7 @@ coding-agent-resources/
 ├── prompts/          # Pre-defined prompt templates (ralph-loop)
 ├── references/       # Reference documentation (currently empty)
 ├── skills/           # Skill packages (currently empty)
+├── docker/           # Docker image build (Dockerfile.pi) and sample pi models.json config
 ├── install_for_pi.sh # Installation script
 ├── AGENTS.md        # Core principles and project guidelines
 └── LICENSE          # MIT License
@@ -91,6 +92,20 @@ Place extension files in `~/.pi/agent/extensions/` for global use, or `.pi/exten
 ### Using Skills
 
 Skills are automatically available when symlinked. Reference them by name in agent tasks.
+
+### Docker
+
+`docker/Dockerfile.pi` builds an image with pi, this repo's resources, and a sample model config pre-installed. Build it from the repository root:
+
+```bash
+docker build -f docker/Dockerfile.pi -t pi .
+```
+
+The image seeds `~/.pi/agent/models.json` from `docker/models.json.example`, a localhost OpenAI-compatible endpoint (llama.cpp, LM Studio, vLLM, …). Edit that file for your endpoint — the only things that change between servers are the `baseUrl` port, the model `id`s, and the `apiKey`. Inside a container `localhost` is the container itself, so reach a host-run server with `--network=host`, or `http://host.docker.internal:<port>/v1` plus `--add-host=host.docker.internal:host-gateway` (Linux). To use your own config instead of the sample, mount it over the built-in one:
+
+```bash
+docker run -v "$HOME/models.json:/root/.pi/agent/models.json:ro" -it pi
+```
 
 ## Documentation Site
 

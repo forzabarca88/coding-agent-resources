@@ -13,7 +13,14 @@ RUN curl -LsSf https://astral.sh/uv/${UV_VER}/install.sh | sh
 
 RUN git clone https://github.com/forzabarca88/coding-agent-resources \
   && cd coding-agent-resources \
-  && ./install_for_pi.sh 
+  && ./install_for_pi.sh
+
+# Seed pi's agent dir with the sample OpenAI-compatible endpoint config so a
+# local model is available out of the box. Users edit / edit a copy of this
+# file (or mount their own over /root/.pi/agent/models.json) to point at their
+# specific endpoint.
+RUN mkdir -p /root/.pi/agent \
+  && cp /coding-agent-resources/docker/models.json.example /root/.pi/agent/models.json
 
 WORKDIR /workspace
 ENTRYPOINT ["pi"]
