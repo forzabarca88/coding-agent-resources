@@ -1,0 +1,32 @@
+{
+  // Pi models config (JSONC: // comments and trailing commas are allowed).
+  // In the pi Docker image this is pre-installed at /root/.pi/agent/models.json;
+  // on the host, copy it to ~/.pi/agent/models.json. Field reference:
+  // https://github.com/Earendil-Works/pi-coding-agent/blob/main/docs/models-configuration.md
+  "$schema": "https://pi.dev/schemas/models.schema.json",
+  "providers": {
+    // Works with any OpenAI-compatible server (llama.cpp server, LM Studio,
+    // vLLM, ...). Between servers only the port, model IDs, and apiKey change.
+    "local": {
+      // Inside Docker, localhost is the container, not the host. Either run
+      // with --network=host, or use http://host.docker.internal:8080/v1 with
+      // --add-host=host.docker.internal:host-gateway (Linux only).
+      "baseUrl": "http://localhost:8080/v1",
+      "api": "openai-completions",
+      // Local servers ignore this, but pi needs a resolvable key to offer the
+      // model. For authenticated endpoints use env interpolation, e.g. "$MY_API_KEY".
+      "apiKey": "local",
+      // One entry per served model; list them with:
+      //   curl http://localhost:8080/v1/models
+      "models": [
+        {
+          "id": "your-model.gguf",
+          "name": "Local model",
+          "input": ["text"],
+          "contextWindow": 32768,
+          "maxTokens": 8192
+        }
+      ]
+    }
+  }
+}
