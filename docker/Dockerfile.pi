@@ -11,8 +11,11 @@ RUN npm install -g --ignore-scripts @earendil-works/pi-coding-agent
 
 RUN curl -LsSf https://astral.sh/uv/${UV_VER}/install.sh | sh
 
-RUN git clone https://github.com/forzabarca88/coding-agent-resources \
-  && cd coding-agent-resources \
+# Copy this repo (the build context) in and symlink its resources into pi.
+# Build from the repo root so the context is the whole repo:
+#   docker build -f docker/Dockerfile.pi -t pi .
+COPY . /coding-agent-resources
+RUN cd /coding-agent-resources \
   && ./install_for_pi.sh
 
 # Seed pi's agent dir with the sample OpenAI-compatible endpoint config so a
