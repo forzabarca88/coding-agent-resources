@@ -1,0 +1,7 @@
+# Keep the build context small — the pi image only needs the resource dirs,
+# the install script, and the sample config. This drops ~160MB (agent-evaluation
+# alone is ~146M, .git ~16M) and keeps VCS/deps out of the image.
+.git
+agent-evaluation
+node_modules
+**/node_modules
