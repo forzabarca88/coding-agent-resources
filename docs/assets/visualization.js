@@ -27,6 +27,15 @@
   var searchCountEl = document.getElementById('model-search-count');
   var searchClearEl = document.getElementById('model-search-clear');
 
+  // Notes key/value filters live inside the Models popover. The controls are
+  // deliberately separate from model selection: a notes filter narrows runs,
+  // while model chips choose which models are included.
+  var noteKeySel = document.getElementById('note-key');
+  var noteValueSel = document.getElementById('note-value');
+  var noteAddBtn = document.getElementById('note-add');
+  var noteClearBtn = document.getElementById('note-filter-clear');
+  var noteChipsEl = document.getElementById('note-filter-chips');
+
   // Models dropdown popover in the filter bar.
   var modelsPop = document.getElementById('models-pop');
   var modelsToggle = document.getElementById('models-toggle');
@@ -152,6 +161,7 @@
     models: '',           // '' = all models, else comma-separated selected names
     search: '',           // active wildcard query — while non-empty it derives the model selection
     searchSaved: null,    // the models value before the search began, restored on clear
+    noteFilters: [],      // { key, keyLabel, value, valueLabel }; value null = any value
     top: 25,              // 'all' or a number — scatter only
     psize: 'm',           // shared point-size setting: 's' | 'm' | 'l' — 'm' is the default
     metric: 'tokens'      // breakdown metric: 'tokens' (Context Used) | 'turns'
@@ -351,6 +361,114 @@
     return true;
   }
 
+  /* ------------------------------------------------------------------ *
+   * Notes key/value pairs
+   *
+   * Evaluation notes are comma-separated. A pair is any comma-delimited
+   * segment with a key and a value around its first colon (for example
+   * `thinking: medium`, `Model quant: Q4_K_XL`, or `reasoning budget: 32k`).
+   * Free-form notes without a colon remain searchable, but are not offered as
+   * structured filters. Matching is case-insensitive and whitespace-tolerant;
+   * the original spelling is retained for labels.
+   * ------------------------------------------------------------------ */
+
+  function normNote(text) {
+    return String(text == null ? '' : text).trim().replace(/\s+/g, ' ').toLowerCase();
+  }
+
+  function parseNotePairs(notes) {
+    var out = [];
+    String(notes || '').split(',').forEach(function (part) {
+      var colon = part.indexOf(':');
+      if (colon < 0) return;
+      var key = part.slice(0, colon).trim();
+      var value = part.slice(colon + 1).trim();
+      if (!key || !value) return;
+      out.push({
+        key: key,
+        keyNorm: normNote(key),
+        value: value,
+        valueNorm: normNote(value)
+      });
+    });
+    return out;
+  }
+
+  function notePairs(r) {
+    if (!r.notePairs) r.notePairs = parseNotePairs(r.notes);
+    return r.notePairs;
+  }
+
+  function noteFilterValueToken(filter) {
+    return filter.value === null ? '__any__' : filter.value;
+  }
+
+  function noteFilterSignature() {
+    return state.noteFilters.map(function (f) {
+      return f.key + '\u0000' + normNote(noteFilterValueToken(f));
+    }).join('\u0001');
+  }
+
+  function noteFilterLabel(filter) {
+    return filter.keyLabel + ': ' + (filter.value === null ? 'any value' : filter.valueLabel);
+  }
+
+  // Every selected pair must be present on a run (AND). Repeating a key in
+  // the UI replaces its previous value, so a run cannot accidentally be
+  // required to have two different values for the same key.
+  function rowMatchesNoteFilters(r) {
+    if (!state.noteFilters.length) return true;
+    var pairs = notePairs(r);
+    return state.noteFilters.every(function (filter) {
+      return pairs.some(function (pair) {
+        if (pair.keyNorm !== filter.key) return false;
+        return filter.value === null || pair.valueNorm === normNote(filter.value);
+      });
+    });
+  }
+
+  // Options come from the current source, including failed runs because the
+  // breakdown intentionally shows them. A selected filter is also retained in
+  // the options when changing source would otherwise make it disappear.
+  function noteKeyOptions() {
+    var byKey = Object.create(null);
+    var out = [];
+    function add(key, label) {
+      if (!key || byKey[key]) return;
+      byKey[key] = true;
+      out.push({ key: key, label: label });
+    }
+    allRows.forEach(function (r) {
+      if (!inSource(r)) return;
+      notePairs(r).forEach(function (pair) { add(pair.keyNorm, pair.key); });
+    });
+    state.noteFilters.forEach(function (f) { add(f.key, f.keyLabel); });
+    out.sort(function (a, b) { return a.label.localeCompare(b.label); });
+    return out;
+  }
+
+  function noteValueOptions(key) {
+    var byValue = Object.create(null);
+    var out = [];
+    function add(value, label) {
+      var normalized = normNote(value);
+      if (!normalized || byValue[normalized]) return;
+      byValue[normalized] = true;
+      out.push({ value: value, label: label || value });
+    }
+    allRows.forEach(function (r) {
+      if (!inSource(r)) return;
+      notePairs(r).forEach(function (pair) {
+        if (pair.keyNorm === key) add(pair.value, pair.value);
+      });
+    });
+    state.noteFilters.forEach(function (f) {
+      if (f.key === key && f.value !== null) add(f.value, f.valueLabel);
+    });
+    out.sort(function (a, b) { return a.label.localeCompare(b.label); });
+    return out;
+  }
+
   // Distinct successful model names visible under the current source filter,
   // in order of first appearance — exactly the models offered as filter
   // chips, so the chip strip tracks the source (and vice versa).
@@ -399,14 +517,20 @@
     return new RegExp('^.*' + re + '.*$');
   }
 
-  // The text a search pattern is tested against for one run: the model name
-  // and the Notes joined by a NUL. The separator keeps literal (no-wildcard)
-  // patterns inside a single field, while '*' and '?' can bridge the join —
-  // so 'qwen3.8-27b*Q4' matches runs of a qwen3.8-27b model whose Notes
-  // mention Q4, and 'Q2_K_XL' still only finds runs quantised at Q2_K_XL.
+  // The text a search pattern is tested against for one run: the model name,
+  // the original Notes, and canonical key:value forms of structured pairs,
+  // joined by NUL. The separator keeps literal (no-wildcard) patterns inside
+  // a single field, while '*' and '?' can bridge the join — so
+  // 'qwen3.8-27b*Q4' matches runs of a qwen3.8-27b model whose Notes mention
+  // Q4, and 'Q2_K_XL' still only finds runs quantised at Q2_K_XL. Canonical
+  // pairs also make the convenient `thinking:low` form work as well as the
+  // notes' original `thinking: low` spelling.
   function searchHaystack(r) {
-    return String(r.model || '').toLowerCase() + '\u0000' +
-      String(r.notes || '').toLowerCase();
+    var fields = [String(r.model || ''), String(r.notes || '')];
+    notePairs(r).forEach(function (pair) {
+      fields.push(pair.key + ':' + pair.value);
+    });
+    return fields.join('\u0000').toLowerCase();
   }
 
   // Models matching the current query, in source-scoped order; null when no
@@ -427,13 +551,13 @@
   function searchMatches() {
     var q = state.search.trim();
     if (!q) return null;
-    var key = q + '\u0000' + state.source;
+    var key = q + '\u0000' + state.source + '\u0000' + noteFilterSignature();
     if (key === searchMemoKey) return searchMemoVal;
     var re = globToRegExp(q);
     var res = sourceModels().filter(function (m) {
       return allRows.some(function (r) {
         return r.model === m && isSuccessful(r) && inSource(r) &&
-          re.test(searchHaystack(r));
+          rowMatchesNoteFilters(r) && re.test(searchHaystack(r));
       });
     });
     searchMemoKey = key;
@@ -461,7 +585,7 @@
     var searchQ = state.search.trim();
     var searchRe = searchQ ? globToRegExp(searchQ) : null;
     var rows = allRows.filter(function (r) {
-      if (!isSuccessful(r) || !inSource(r)) return false;
+      if (!isSuccessful(r) || !inSource(r) || !rowMatchesNoteFilters(r)) return false;
       // A live wildcard search filters the rows themselves: a run is kept
       // only when the pattern matches its model name and/or Notes (see
       // searchHaystack). This makes "Q2_K_XL" show just the single run
@@ -782,6 +906,7 @@
     // Build the quant->glyph order up front: the scatter's glyphs depend on
     // it too, so that must not rely on the breakdown element existing.
     buildQuantOrder();
+    renderNoteFilterControls();
     drawBreakdown();
     var rows = visibleRows();
     pointPos = [];
@@ -803,6 +928,11 @@
           return sourceModels().indexOf(m) === -1;
         }).length > 0) {
           summaryEl.textContent = 'Selected models are not present in this source.';
+        } else if (state.noteFilters.length) {
+          // The breakdown can still contain matching failed runs even when
+          // no successful run remains for the scatter. Report that scope
+          // explicitly instead of saying that no runs match at all.
+          renderSummary(rows);
         } else {
           summaryEl.textContent = 'No runs match the current filters.';
         }
@@ -970,10 +1100,11 @@
     var scope = state.source === 'all'
       ? 'all sources'
       : (state.source === 'Provider' ? 'provider runs' : 'local runs');
-    // Total successful runs within the current source scope (before the
-    // model selection and top-N limit) — so "of N" is not misleading.
+    // Total successful runs within the current source and notes scope (before
+    // the model selection, wildcard search, and top-N limit) — so "of N" is
+    // not misleading. With no notes filter this is the original source total.
     var scopeTotal = allRows.filter(function (r) {
-      return isSuccessful(r) && inSource(r);
+      return isSuccessful(r) && inSource(r) && rowMatchesNoteFilters(r);
     }).length;
     var models = sourceModels();
     var sel = effectiveSelection();
@@ -990,6 +1121,9 @@
     else text += '; all ' + models.length + ' models';
     text += ').';
     if (effectiveSelection() === null && state.top !== 'all') text += ' Least context first.';
+    if (state.noteFilters.length) {
+      text += ' Notes: ' + state.noteFilters.map(noteFilterLabel).join(' + ') + '.';
+    }
     summaryEl.textContent = text;
   }
 
@@ -1091,6 +1225,98 @@
   }
 
   /* ------------------------------------------------------------------ *
+   * Notes filter controls
+   * ------------------------------------------------------------------ */
+
+  var noteKeyOptionsSig = null;
+  var noteValueOptionsSig = null;
+  var noteChipsSig = null;
+
+  function renderNoteFilterChips() {
+    if (!noteChipsEl) return;
+    var sig = noteFilterSignature();
+    if (sig === noteChipsSig) return;
+    noteChipsSig = sig;
+    noteChipsEl.innerHTML = state.noteFilters.map(function (filter) {
+      var label = noteFilterLabel(filter);
+      return '<button type="button" class="note-filter-chip" ' +
+        'data-note-key="' + esc(filter.key) + '" data-note-value="' + esc(noteFilterValueToken(filter)) + '" ' +
+        'aria-label="Remove ' + esc(label) + ' filter">' + esc(label) +
+        ' <span aria-hidden="true">×</span></button>';
+    }).join('');
+  }
+
+  // Rebuild only when the available options change. In particular, do not
+  // replace a select on every chart draw: that would steal focus while the
+  // user is choosing a key or value.
+  function renderNoteFilterControls() {
+    var keys = noteKeyOptions();
+    var keySig = keys.map(function (k) { return k.key + ':' + k.label; }).join('|');
+    if (noteKeySel && keySig !== noteKeyOptionsSig) {
+      noteKeySel.innerHTML = '<option value="">Choose a key</option>' + keys.map(function (k) {
+        return '<option value="' + esc(k.key) + '">' + esc(k.label) + '</option>';
+      }).join('');
+      noteKeyOptionsSig = keySig;
+    }
+    var currentKey = noteKeySel ? noteKeySel.value : '';
+    if (noteKeySel) {
+      noteKeySel.value = keys.some(function (k) { return k.key === currentKey; }) ? currentKey : '';
+    }
+
+    var key = noteKeySel ? noteKeySel.value : '';
+    var values = key ? noteValueOptions(key) : [];
+    var valueSig = key + '|' + values.map(function (v) { return v.value + ':' + v.label; }).join('|');
+    if (noteValueSel && valueSig !== noteValueOptionsSig) {
+      noteValueSel.innerHTML = '<option value="__any__">Any value</option>' + values.map(function (v) {
+        return '<option value="' + esc(v.value) + '">' + esc(v.label) + '</option>';
+      }).join('');
+      noteValueOptionsSig = valueSig;
+    }
+    if (noteValueSel) {
+      var currentValue = noteValueSel.value || '__any__';
+      noteValueSel.disabled = !key;
+      noteValueSel.value = values.some(function (v) { return v.value === currentValue; })
+        ? currentValue : '__any__';
+    }
+    if (noteAddBtn) noteAddBtn.disabled = !key;
+    if (noteClearBtn) noteClearBtn.hidden = !state.noteFilters.length;
+    renderNoteFilterChips();
+  }
+
+  function addNoteFilter() {
+    if (!noteKeySel || !noteKeySel.value) return;
+    var key = noteKeySel.value;
+    var token = noteValueSel ? (noteValueSel.value || '__any__') : '__any__';
+    var keyOption = noteKeyOptions().filter(function (k) { return k.key === key; })[0];
+    var valueOption = noteValueOptions(key).filter(function (v) { return v.value === token; })[0];
+    var filter = {
+      key: key,
+      keyLabel: keyOption ? keyOption.label : key,
+      value: token === '__any__' ? null : (valueOption ? valueOption.value : token),
+      valueLabel: token === '__any__' ? 'any value' : (valueOption ? valueOption.label : token)
+    };
+    // One value per key keeps the filter set predictable; choosing another
+    // value for the same key replaces the old constraint.
+    state.noteFilters = state.noteFilters.filter(function (f) { return f.key !== key; });
+    state.noteFilters.push(filter);
+    draw();
+  }
+
+  function removeNoteFilter(key, token) {
+    state.noteFilters = state.noteFilters.filter(function (f) {
+      return !(f.key === key && normNote(noteFilterValueToken(f)) === normNote(token));
+    });
+    draw();
+  }
+
+  function clearNoteFilters() {
+    state.noteFilters = [];
+    if (noteKeySel) noteKeySel.value = '';
+    if (noteValueSel) noteValueSel.value = '__any__';
+    draw();
+  }
+
+  /* ------------------------------------------------------------------ *
    * Interactions
    * ------------------------------------------------------------------ */
 
@@ -1182,7 +1408,7 @@
   // BRK_OK / BRK_FAIL / BRK_INK are theme-synced (see THEMES above).
   var outMarks = {};           // data-brk id -> row, for tooltip binding
   var BRK_LABEL = 258;         // model-name column width
-  var BRK_ROW = 34;            // height of each model row
+  var BRK_ROW = 44;            // height of each model row, including its median readout
   var BRK_AXH = 34;            // height of the pinned metric axis
 
   // Glyph shapes for weight-quant values. Every distinct quant value gets a
@@ -1201,8 +1427,8 @@
   ];
   var BRK_QUANTS = [];
   function brkQuant(r) {
-    var m = String(r.notes || '').match(/quant:\s*([^,\s]+)/);
-    return m ? m[1].trim() : '';
+    var pair = notePairs(r).filter(function (p) { return p.keyNorm === 'model quant'; })[0];
+    return pair ? pair.value : '';
   }
   function buildQuantOrder() {
     BRK_QUANTS = [];
@@ -1225,21 +1451,19 @@
   // marks tell Q4_0 from Q8_0 from None apart instead of only "set" vs "none".
   // BRK_KVCOL is theme-synced (see THEMES above).
   function brkKV(r) {
-    var m = String(r.notes || '').match(/KV quant:\s*([^,\s]+)/);
-    return m ? m[1].trim() : '';
+    var pair = notePairs(r).filter(function (p) { return p.keyNorm === 'kv quant'; })[0];
+    return pair ? pair.value : '';
   }
   function brkKVColor(kv) {
     return BRK_KVCOL[kv] !== undefined ? BRK_KVCOL[kv] : BRK_KV_OTHER;
   }
 
   function brkRow(r) {
-    if (!inSource(r)) return false;
+    if (!inSource(r) || !rowMatchesNoteFilters(r)) return false;
     var sel = effectiveSelection();
     if (sel && sel.indexOf(r.model) === -1) return false;
     var q = state.search.trim();
-    if (q) {
-      return globToRegExp(q).test(searchHaystack(r));
-    }
+    if (q) return globToRegExp(q).test(searchHaystack(r));
     return true;
   }
 
@@ -1499,6 +1723,19 @@
     brkTpt.classList.add('is-hidden');
   }
 
+  function median(values) {
+    var sorted = values.filter(isFinite).sort(function (a, b) { return a - b; });
+    if (!sorted.length) return NaN;
+    var middle = Math.floor(sorted.length / 2);
+    return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+  }
+
+  function successfulMedian(runs, key) {
+    return median(runs.filter(function (r) {
+      return isSuccessful(r) && isFinite(r[key]);
+    }).map(function (r) { return r[key]; }));
+  }
+
   function drawBreakdown() {
     if (!brkEl) return;
     // Cheap and idempotent — keeps this path theme-safe even when it is
@@ -1524,9 +1761,25 @@
       if (brkLegendEl) brkLegendEl.innerHTML = '';
       lastBrkShown = [];   // don't let a resize resurrect a legend for an empty chart
       hideBrkTpt();
-      if (brkStatusEl) brkStatusEl.textContent = '';
+      if (brkStatusEl) brkStatusEl.textContent = 'No runs match the current filters.';
       return;
     }
+
+    // Rank models by the median of their successful runs in the currently
+    // filtered set. Failed runs stay visible but never influence the median.
+    // Models without a successful run cannot be ranked and go last; ties and
+    // unranked models use the model name as a deterministic secondary key.
+    var medians = {};
+    order.forEach(function (m) {
+      medians[m] = successfulMedian(byModel[m], mKey);
+    });
+    order.sort(function (a, b) {
+      var am = medians[a], bm = medians[b];
+      var aRanked = isFinite(am), bRanked = isFinite(bm);
+      if (aRanked && bRanked && am !== bm) return am - bm;
+      if (aRanked !== bRanked) return aRanked ? -1 : 1;
+      return String(a).localeCompare(String(b));
+    });
 
     // Axis bounds hug the runs currently shown (see niceAxis): the metric
     // axis starts at the step-rounded data minimum, not 0.
@@ -1574,11 +1827,20 @@
       var tot = ok + fail;
       var mid = BRK_ROW / 2;
 
-      body.push('<svg class="brk-row" viewBox="0 0 ' + W + ' ' + BRK_ROW + '">');
+      var med = medians[m];
+      var medUnit = metric === 'turns' ? ' turns' : ' tokens';
+      var medText = isFinite(med) ? fmt(med) + medUnit : '—';
+      body.push('<svg class="brk-row" viewBox="0 0 ' + W + ' ' + BRK_ROW + '" ' +
+        'data-model="' + esc(m) + '" data-median="' + (isFinite(med) ? med : '') + '" data-rank="' + (i + 1) + '" ' +
+        'role="group" aria-label="' + esc(m + ': median successful ' + mLabel + ' ' + medText) + '">');
+      body.push('<title>' + esc(m + ' — median successful ' + mLabel + ': ' + medText) + '</title>');
 
-      // model label
-      body.push('<text class="brk-model" x="8" y="' + (mid - 7) + '" pointer-events="none">' +
+      // Model and median readout make the ordering explicit: the top row is
+      // the lowest successful median for the selected metric.
+      body.push('<text class="brk-model" x="8" y="' + (mid - 10) + '" pointer-events="none">' +
         esc(brkLabel(m, BRK_LABEL - 20, order)) + '</text>');
+      body.push('<text class="brk-median-label' + (isFinite(med) ? '' : ' brk-median-label--none') + '" x="8" y="' + (mid + 5) + '" pointer-events="none">' +
+        'median ' + esc(medText) + '</text>');
 
       // pass/fail split bar + reserved ok/total lane in the same trailing
       // label column. The bar is capped at 118px (BRK_LABEL-140) from x=90,
@@ -1588,7 +1850,7 @@
       var bw = BRK_LABEL - 140;          // bar lane width
       var okw = Math.round((ok / (tot || 1)) * bw);
       var fw = bw - okw;
-      var barY = BRK_ROW - 12;              // bar sits low in the 34px row
+      var barY = BRK_ROW - 8;               // bar sits low in the 44px row
       if (okw) body.push('<rect class="brk-split" x="90" y="' + (barY - 2.5) + '" width="' + okw + '" height="5" fill="' + BRK_OK + '" pointer-events="none"/>');
       body.push('<text class="brk-count" x="' + (BRK_LABEL - 8) + '" y="' + (barY + 3) + '" text-anchor="end" pointer-events="none">' + ok + ' / ' + tot + '</text>');
       if (fw) body.push('<rect class="brk-fail" x="' + (90 + okw) + '" y="' + (barY - 2.5) + '" width="' + fw + '" height="5" fill="' + BRK_FAIL + '" pointer-events="none"/>');
@@ -1598,6 +1860,14 @@
       runs.forEach(function (r) { if (isFinite(r[mKey])) { if (r[mKey] < min) min = r[mKey]; if (r[mKey] > max) max = r[mKey]; } });
       var x0 = isFinite(min) ? sx(min) : valRight, x1 = isFinite(max) ? sx(max) : valRight;
       body.push('<rect class="brk-rail" x="' + x0 + '" y="' + (mid - 1) + '" width="' + Math.max(2, x1 - x0) + '" height="2" pointer-events="none"/>');
+
+      // A distinct vertical tick marks the successful median on the rail. It
+      // is not a run mark: hover/focus remains on the individual run glyphs.
+      if (isFinite(med)) {
+        var medX = Math.max(sx(med), BRK_LABEL + 4);
+        body.push('<line class="brk-median" x1="' + medX + '" y1="' + (mid - 8) + '" x2="' + medX + '" y2="' + (mid + 8) + '" ' +
+          'pointer-events="none"><title>Median successful ' + esc(mLabel) + ': ' + esc(medText) + '</title></line>');
+      }
 
       // one interactive mark per run — same glyph radius as the scatter, so
       // a size setting reads identically in both charts. The mark is nudged
@@ -1630,7 +1900,8 @@
     if (brkStatusEl) {
       brkStatusEl.textContent = shown.length + ' run' + (shown.length === 1 ? '' : 's') +
         ' across ' + order.length + ' model' + (order.length === 1 ? '' : 's') +
-        ' (' + (shown.length - fails) + ' success, ' + fails + ' failed) — ' + mLabel.toLowerCase() + '.';
+        ' (' + (shown.length - fails) + ' success, ' + fails + ' failed) — sorted by median successful ' +
+        mLabel.toLowerCase() + ', lowest first; failed-only models last.';
     }
   }
 
@@ -1767,6 +2038,28 @@
       draw();
     });
   });
+  // Notes key/value controls. Choosing a key refreshes its observed values;
+  // Add filter applies the pair immediately to both charts. Active pairs can
+  // be removed individually or cleared together.
+  if (noteKeySel) {
+    noteKeySel.addEventListener('change', function () {
+      noteValueOptionsSig = null;
+      renderNoteFilterControls();
+    });
+  }
+  if (noteAddBtn) noteAddBtn.addEventListener('click', addNoteFilter);
+  if (noteClearBtn) noteClearBtn.addEventListener('click', clearNoteFilters);
+  if (noteChipsEl) {
+    noteChipsEl.addEventListener('click', function (e) {
+      var target = e.target;
+      if (target && target.closest) target = target.closest('.note-filter-chip');
+      if (!target || !target.getAttribute) return;
+      var key = target.getAttribute('data-note-key');
+      if (key === null) return;
+      removeNoteFilter(key, target.getAttribute('data-note-value') || '__any__');
+    });
+  }
+
   if (modelsAllBtn) {
     modelsAllBtn.addEventListener('click', function () {
       // Activating Select all/Clear supersedes search mode and applies to

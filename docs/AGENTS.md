@@ -59,13 +59,13 @@ docs/
 ├── AGENTS.md                     # This file — the content-editing pattern
 ├── index.html                    # Shell: subtitle + page registry (both from content/)
 ├── evaluation-results.html       # Shell: intro, note, specs + live results tables
-├── visualization.html            # Shell: reading-note + interactive chart
+├── visualization.html            # Shell: reading notes + interactive scatter and Runs by Model charts
 ├── content/                      # Human-edited markdown — all written content
 │   ├── index.md                  # Index page subtitle
 │   ├── pages.md                  # Published-page registry
 │   ├── overall-findings.md       # Shared "Overall findings" block (one file, both data pages)
 │   ├── evaluation-results/       # Results page content (masthead, intro, specs)
-│   └── visualization/            # Chart page content (masthead, note, breakdown)
+│   └── visualization/            # Chart page content (masthead, reading note, breakdown note)
 ├── data/
 │   ├── eval-results-local.md     # Generated local-run results; run-eval.sh appends runs here (data, not prose)
 │   └── eval-results-provider.md  # Generated provider-run results; run-eval.sh --provider appends runs here (data, not prose)
@@ -75,17 +75,21 @@ docs/
 │   ├── site.js                   # Shared site behaviour (active page in nav, theme toggle)
 │   ├── theme.js                  # Pre-paint theme application (saved choice before first paint)
 │   ├── results.js                # Fetches data/eval-results-{provider,local}.md, renders local-first with a sticky filter/sort bar
-│   └── visualization.js          # Plots eval results as a scatter chart
+│   └── visualization.js          # Plots the scatter and median-ranked model breakdown with notes filters
 └── tests/
-    ├── visualization-search.test.mjs # End-to-end wildcard-search tests (run: node --test 'docs/tests/*.test.mjs')
-    ├── results-order.test.mjs        # Local-before-provider section-order tests (run: node --test 'docs/tests/*.test.mjs')
-    └── findings-slot.test.mjs        # Shared Overall-findings block tests (run: node --test 'docs/tests/*.test.mjs')
+    ├── viz-harness.mjs                 # Shared minimal-DOM/marked harness for the visualization tests
+    ├── visualization-search.test.mjs   # End-to-end wildcard-search tests
+    ├── visualization-filters-order.test.mjs # Notes filters and successful-median ordering tests
+    ├── visualization-axis.test.mjs     # Scatter and breakdown axis-scaling tests
+    ├── visualization-colors.test.mjs   # Model-colour uniqueness tests
+    ├── results-order.test.mjs          # Local-before-provider section-order tests
+    └── findings-slot.test.mjs          # Shared Overall-findings block tests
 ```
 
 ## Workflow for agents
 
 - When asked to change any wording on the site, edit the `.md` under `content/` — never inline prose in the HTML.
-- `assets/visualization.js`'s wildcard search matches each run's model name and Notes, with `*`/`?` able to span both fields (a NUL joins them in `searchHaystack`, so literal text cannot bridge). `tests/visualization-search.test.mjs` covers the semantics — run it with `node --test 'docs/tests/*.test.mjs'` after changing that logic.
+- `assets/visualization.js`'s wildcard search matches each run's model name and Notes, with `*`/`?` able to span both fields (a NUL joins them in `searchHaystack`, so literal text cannot bridge). Structured notes filters additionally match normalized key/value pairs such as `thinking: medium`; `tests/visualization-filters-order.test.mjs` covers those filters and the successful-median ordering. Run the full suite with `node --test 'docs/tests/*.test.mjs'` after changing either behavior.
 - `assets/results.js`'s local-first section ordering is a policy pair at the top of that file (`localFirstOrder` + `reorderSections`), keyed on the machine headings' `(Local)`/`(Provider)` form in the generated data files; `tests/results-order.test.mjs` covers it — run it with `node --test 'docs/tests/*.test.mjs'` after changing that logic. If the stitched data ever loses one of the two headings, the reorder no-ops and that test says so.
 - After adding/renaming/removing a content file, grep the HTML for `data-content="content/...` to keep slots in sync, and re-check `docs/README`-adjacent docs (root `README.md`) if page-level behaviour changed.
 - The pattern lives here so future agents know: content = `content/*.md`, chrome = HTML, behaviour = JS, styles = `assets/styles.css` (shared rendered-markdown typography first, slot tone/components after).

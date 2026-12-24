@@ -1005,6 +1005,8 @@ a:focus-visible {
   border-radius: 2px;
   box-shadow: 0 18px 44px var(--shadow-deep);
   padding: 0.85rem 1rem 1rem;
+  max-height: calc(100vh - 2rem);
+  overflow-y: auto;
 }
 .viz-pop__panel[hidden] { display: none; }
 .viz-pop__panel .model-chips {
@@ -1297,6 +1299,72 @@ a:focus-visible {
 .model-search-clear:hover { background: var(--zebra); }
 .model-search-clear:focus-visible { outline: 2px solid var(--carbon); outline-offset: 2px; }
 
+/* Structured notes filters — key and value are discovered from the loaded
+   evaluation notes, rather than a hardcoded list of quantisation fields. */
+.note-filter {
+  margin-top: 0.85rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--rule);
+}
+.note-filter__head { margin-bottom: 0.55rem; }
+.note-filter__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 0.45rem;
+  align-items: end;
+}
+.note-filter__field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+}
+.note-filter__field > span {
+  font-family: var(--font-mono);
+  font-size: 0.5625rem;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--carbon-soft);
+}
+.note-filter__field .select {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  padding: 0.35rem 1.5rem 0.35rem 0.5rem;
+  font-size: 0.6875rem;
+}
+.note-filter__add {
+  min-height: 1.85rem;
+  padding: 0.3rem 0.55rem;
+  white-space: nowrap;
+}
+.note-filter__add:disabled { opacity: 0.45; cursor: not-allowed; }
+.note-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.55rem;
+}
+.note-filter-chips:empty { display: none; }
+.note-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  max-width: 100%;
+  font-family: var(--font-mono);
+  font-size: 0.625rem;
+  color: var(--ink);
+  background: var(--zebra);
+  border: 1px solid var(--carbon-soft);
+  border-radius: 999px;
+  padding: 0.2rem 0.55rem;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.note-filter-chip:hover { border-color: var(--carbon); background: var(--zebra-hover); }
+.note-filter-chip:focus-visible { outline: 2px solid var(--carbon); outline-offset: 2px; }
+.note-filter-chip span { color: var(--carbon); font-size: 0.8rem; line-height: 1; }
+
 /* ============================================================
    Model breakdown — evaluation chart page
    ============================================================ */
@@ -1437,7 +1505,19 @@ a:focus-visible {
   stroke-width: 3px;
   stroke-linejoin: round;
 }
+.brk-row .brk-median-label {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  fill: var(--carbon);
+  letter-spacing: 0.01em;
+}
+.brk-row .brk-median-label--none { fill: var(--mist); }
 .brk-row .brk-rail { fill: var(--carbon-soft); }
+.brk-row .brk-median {
+  stroke: var(--ink);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
 
 .brk-mark { cursor: pointer; }
 .brk-mark > * { transition: stroke-width 0.12s ease; }
@@ -1467,7 +1547,10 @@ a:focus-visible {
     right: 8px;
     width: auto;
     min-width: 0;
+    max-height: calc(100vh - 6.4rem);
   }
+  .note-filter__row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .note-filter__add { grid-column: 1 / -1; justify-self: start; }
   .viz-controls { margin-bottom: 0.75rem; }
   .select { max-width: 100%; }
   .viz-tooltip { min-width: 0; }

@@ -119,6 +119,29 @@
                 <button type="button" id="model-search-clear" class="model-search-clear" hidden>Clear search</button>
               </div>
               <div class="model-chips" id="model-chips" role="group" aria-labelledby="models-label"></div>
+
+              <div class="note-filter" aria-labelledby="note-filter-label">
+                <div class="viz-control__head note-filter__head">
+                  <span class="viz-control__label" id="note-filter-label">Notes key/value</span>
+                  <button type="button" class="legend-btn" id="note-filter-clear" hidden>Clear</button>
+                </div>
+                <div class="note-filter__row">
+                  <label class="note-filter__field" for="note-key">
+                    <span>Key</span>
+                    <select id="note-key" class="select" aria-label="Notes key">
+                      <option value="">Choose a key</option>
+                    </select>
+                  </label>
+                  <label class="note-filter__field" for="note-value">
+                    <span>Value</span>
+                    <select id="note-value" class="select" aria-label="Notes value" disabled>
+                      <option value="__any__">Any value</option>
+                    </select>
+                  </label>
+                  <button type="button" class="legend-btn note-filter__add" id="note-add" disabled>Add filter</button>
+                </div>
+                <div class="note-filter-chips" id="note-filter-chips" role="group" aria-label="Active notes filters"></div>
+              </div>
             </div>
           </div>
         </div>

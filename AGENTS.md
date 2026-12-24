@@ -38,13 +38,13 @@ coding-agent-resources/
 │   ├── AGENTS.md             # Content-editing pattern for the docs site (markdown content files)
 │   ├── index.html            # Docs landing page shell (prose loaded from content/)
 │   ├── evaluation-results.html # Eval results page shell (renders data/eval-results-{provider,local}.md live)
-│   ├── visualization.html    # Eval chart page shell (plots successful runs as a scatter chart)
+│   ├── visualization.html    # Eval chart shell (scatter plus median-ranked Runs by Model breakdown)
 │   ├── content/              # Human-edited markdown — every block of written content (see AGENTS.md)
 │   │   ├── index.md          # Index page subtitle
 │   │   ├── pages.md          # Published-page registry rendered by index.html
 │   │   ├── overall-findings.md # Shared "Overall findings" block (one file, collapsed on both data pages)
 │   │   ├── evaluation-results/ # Results page content (masthead, intro, note, machine specs)
-│   │   └── visualization/    # Chart page content (masthead, reading-the-chart note)
+│   │   └── visualization/    # Chart page content (masthead, reading note, breakdown note)
 │   ├── data/
 │   │   ├── eval-results-local.md   # Generated local-run results; run-eval.sh appends runs here
 │   │   └── eval-results-provider.md # Generated provider-run results; run-eval.sh --provider appends runs here
@@ -54,10 +54,11 @@ coding-agent-resources/
 │   │   ├── site.js           # Shared site behaviour (active page in nav, theme toggle)
 │   │   ├── theme.js          # Pre-paint theme application (saved choice before first paint)
 │   │   ├── results.js        # Fetches data/eval-results-{provider,local}.md, renders local-first with a sticky filter/sort bar
-│   │   └── visualization.js  # Renders eval results as an interactive scatter chart
+│   │   └── visualization.js  # Renders scatter and median-ranked breakdown with source/model/notes filters
 │   └── tests/
 │       ├── viz-harness.mjs                 # Shared minimal-DOM/marked harness that boots assets/visualization.js for the viz tests
 │       ├── visualization-search.test.mjs  # End-to-end wildcard-search tests (node --test 'docs/tests/*.test.mjs')
+│       ├── visualization-filters-order.test.mjs # Notes filters and successful-median ordering tests
 │       ├── visualization-axis.test.mjs    # Chart axis min-based scaling tests (node --test 'docs/tests/*.test.mjs')
 │       ├── visualization-colors.test.mjs  # End-to-end model-colour uniqueness tests past the curated palette (node --test 'docs/tests/*.test.mjs')
 │       ├── results-order.test.mjs         # Local-before-provider section-order tests (node --test 'docs/tests/*.test.mjs')

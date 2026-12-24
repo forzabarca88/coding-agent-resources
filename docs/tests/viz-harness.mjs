@@ -161,11 +161,30 @@ function readDataFile(base) {
 // tests drive or read.
 export function bootVizPage(overrides = {}, opts = {}) {
   const els = new Map();
+  // The real page has these segmented controls in HTML. Expose them to the
+  // stub as well so tests can drive the same click handlers as a browser.
+  const controlGroups = {
+    '[data-source]': ['all', 'Provider', 'Local'].map((value) => {
+      const el = makeEl();
+      el.setAttribute('data-source', value);
+      return el;
+    }),
+    '[data-psize]': ['s', 'm', 'l'].map((value) => {
+      const el = makeEl();
+      el.setAttribute('data-psize', value);
+      return el;
+    }),
+    '[data-metric]': ['tokens', 'turns'].map((value) => {
+      const el = makeEl();
+      el.setAttribute('data-metric', value);
+      return el;
+    }),
+  };
   const document = {
     documentElement: { getAttribute: (k) => (k === 'data-theme' ? (opts.theme || 'dark') : null) },
     getElementById(id) { if (!els.has(id)) els.set(id, makeEl(id)); return els.get(id); },
     createElement(tag) { return tag === 'div' ? makeContentEl() : makeEl(); },
-    querySelectorAll() { return []; },
+    querySelectorAll(selector) { return controlGroups[selector] || []; },
     addEventListener() {},
   };
   globalThis.document = document;
@@ -189,6 +208,12 @@ export function bootVizPage(overrides = {}, opts = {}) {
     chips: document.getElementById('model-chips'),
     searchCount: document.getElementById('model-search-count'),
     status: document.getElementById('viz-status'),
+    metric(metric) {
+      return controlGroups['[data-metric]'].find((el) => el.getAttribute('data-metric') === metric);
+    },
+    source(source) {
+      return controlGroups['[data-source]'].find((el) => el.getAttribute('data-source') === source);
+    },
   };
 }
 
