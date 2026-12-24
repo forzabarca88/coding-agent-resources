@@ -413,18 +413,48 @@
     return filter.keyLabel + ': ' + (filter.value === null ? 'any value' : filter.valueLabel);
   }
 
-  // Every selected pair must be present on a run (AND). Repeating a key in
-  // the UI replaces its previous value, so a run cannot accidentally be
-  // required to have two different values for the same key.
+  // Filters are grouped by key: different keys combine with AND, while
+  // multiple values chosen for one key combine with OR. This lets a query
+  // such as `thinking: max` OR `thinking: xhigh` narrow within a key, then
+  // combine that group with another key such as `Model quant: Q4_K_M`.
+  function noteFilterGroups() {
+    var groups = [];
+    var byKey = Object.create(null);
+    state.noteFilters.forEach(function (filter) {
+      var group = byKey[filter.key];
+      if (!group) {
+        group = { key: filter.key, label: filter.keyLabel, filters: [] };
+        byKey[filter.key] = group;
+        groups.push(group);
+      }
+      group.filters.push(filter);
+    });
+    return groups;
+  }
+
   function rowMatchesNoteFilters(r) {
     if (!state.noteFilters.length) return true;
     var pairs = notePairs(r);
-    return state.noteFilters.every(function (filter) {
+    return noteFilterGroups().every(function (group) {
       return pairs.some(function (pair) {
-        if (pair.keyNorm !== filter.key) return false;
-        return filter.value === null || pair.valueNorm === normNote(filter.value);
+        if (pair.keyNorm !== group.key) return false;
+        return group.filters.some(function (filter) {
+          return filter.value === null || pair.valueNorm === normNote(filter.value);
+        });
       });
     });
+  }
+
+  function noteFilterSummary() {
+    return noteFilterGroups().map(function (group) {
+      var values = [];
+      var any = false;
+      group.filters.forEach(function (filter) {
+        if (filter.value === null) any = true;
+        else values.push(filter.valueLabel);
+      });
+      return group.label + ': ' + (any ? 'any value' : values.join(' OR '));
+    }).join('; ');
   }
 
   // Options come from the current source, including failed runs because the
@@ -1122,7 +1152,7 @@
     text += ').';
     if (effectiveSelection() === null && state.top !== 'all') text += ' Least context first.';
     if (state.noteFilters.length) {
-      text += ' Notes: ' + state.noteFilters.map(noteFilterLabel).join(' + ') + '.';
+      text += ' Notes: ' + noteFilterSummary() + '.';
     }
     summaryEl.textContent = text;
   }
@@ -1295,10 +1325,13 @@
       value: token === '__any__' ? null : (valueOption ? valueOption.value : token),
       valueLabel: token === '__any__' ? 'any value' : (valueOption ? valueOption.label : token)
     };
-    // One value per key keeps the filter set predictable; choosing another
-    // value for the same key replaces the old constraint.
-    state.noteFilters = state.noteFilters.filter(function (f) { return f.key !== key; });
-    state.noteFilters.push(filter);
+    // Adding a second value for the same key keeps both filters active;
+    // they are ORed during matching. Exact duplicate pairs are ignored.
+    var tokenNorm = normNote(noteFilterValueToken(filter));
+    var duplicate = state.noteFilters.some(function (f) {
+      return f.key === key && normNote(noteFilterValueToken(f)) === tokenNorm;
+    });
+    if (!duplicate) state.noteFilters.push(filter);
     draw();
   }
 

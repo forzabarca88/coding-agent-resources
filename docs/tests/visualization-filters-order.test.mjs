@@ -127,9 +127,17 @@ test('notes key/value filters are normalized, composable, and retain matching fa
   await settle();
   assert.equal(count(page.el('viz-chart').innerHTML, 'pt'), 3);
 
-  // Choosing another value for the same key replaces, rather than stacks,
-  // the previous constraint. The free-form-only delta run stays excluded.
+  // Adding another value for the same key keeps both values active and
+  // combines them with OR. The free-form-only delta run stays excluded.
   await chooseNoteFilter(page, 'thinking', 'medium');
+  assert.match(page.summary.textContent, /Showing 4 of 4 successful runs/);
+  assert.match(page.summary.textContent, /Notes: thinking: low OR medium/);
+  assert.equal(count(page.el('viz-chart').innerHTML, 'pt'), 4);
+  assert.match(page.el('note-filter-chips').innerHTML, /thinking: low/);
+  assert.match(page.el('note-filter-chips').innerHTML, /thinking: medium/);
+
+  clickNoteChip(page, 'thinking', 'low');
+  await settle();
   assert.match(page.summary.textContent, /Showing 1 of 1 successful runs/);
   assert.equal(count(page.el('viz-chart').innerHTML, 'pt'), 1);
   assert.doesNotMatch(page.el('note-filter-chips').innerHTML, /thinking: low/);
@@ -139,6 +147,27 @@ test('notes key/value filters are normalized, composable, and retain matching fa
   assert.equal(page.el('note-filter-chips').innerHTML, '');
   assert.equal(page.el('note-filter-clear').hidden, true);
   assert.match(page.summary.textContent, /Showing 5 of 5 successful runs/);
+});
+
+test('same-key values OR together while different keys AND together', async () => {
+  const page = await pageWith([
+    run('alpha', 100, 10, 'thinking: max, Model quant: Q4_K_M'),
+    run('beta', 200, 20, 'thinking: xhigh, Model quant: Q4_K_M'),
+    run('gamma', 300, 30, 'thinking: high, Model quant: Q8_0'),
+    run('delta', 400, 40, 'thinking: max, Model quant: Q8_0'),
+  ]);
+
+  await chooseNoteFilter(page, 'thinking', 'max');
+  await chooseNoteFilter(page, 'thinking', 'xhigh');
+  assert.match(page.summary.textContent, /Showing 3 of 3 successful runs/);
+  assert.match(page.summary.textContent, /Notes: thinking: max OR xhigh/);
+
+  await chooseNoteFilter(page, 'model quant', 'Q8_0');
+  assert.match(page.summary.textContent, /Showing 1 of 1 successful runs/);
+  assert.match(page.summary.textContent, /Notes: thinking: max OR xhigh; Model quant: Q8_0/);
+  assert.match(page.el('note-filter-chips').innerHTML, /thinking: max/);
+  assert.match(page.el('note-filter-chips').innerHTML, /thinking: xhigh/);
+  assert.match(page.el('note-filter-chips').innerHTML, /Model quant: Q8_0/);
 });
 
 test('a notes filter with only failed matches keeps the breakdown visible', async () => {
