@@ -146,3 +146,4 @@
 | lmstudio-jdc-ws/unsloth/nemochonk-nano-95b-a7b-preview | Model quant: Q4_K_XL, KV quant: Q8_0, thinking: max | 32m 45s | 78649 | 27 | 196000 | No | 0 | 247 | 0 | 2026-12-24 14:55 |
 | lmstudio-jdc-ws/unsloth/nemochonk-nano-95b-a7b-preview | Model quant: Q4_K_XL, KV quant: Q8_0, thinking: max | 21m 9s | 61465 | 14 | 196000 | No | 0 | 247 | 0 | 2026-12-24 15:28 |
 | lmstudio-jdc-ws/unsloth/nemochonk-nano-95b-a7b-preview@q4_k_xl | Model quant: Q4_K_XL, KV quant: Q8_0, thinking: high | 16m 49s | 51919 | 10 | 196000 | No | 0 | 247 | 0 | 2026-12-24 18:01 |
+| lmstudio-jdc-ws/unsloth/nemochonk-nano-95b-a7b-preview@q4_k_xl | Model quant: Q4_K_XL, KV quant: Q8_0, thinking: high | 25m 44s | 73021 | 22 | 196000 | No | 0 | 247 | 0 | 2026-12-24 18:18 |
